@@ -17,7 +17,7 @@ server but its own.
 
 - Unitree G1 model © Unitree Robotics (BSD-3-Clause, `licenses/unitree-BSD-3-Clause.txt`; meshes simplified).
 - The whole-body controller in the recordings is SONIC, © NVIDIA (NVIDIA Open Model License). It is not part of this page.
-- three.js (MIT, `vendor/three/LICENSE`), icons from Lucide (ISC), typefaces
+- three.js (MIT, `vendor/three/LICENSE`), icons from Lucide (ISC, `licenses/Lucide-ISC.txt`), typefaces
   Fraunces, Roboto and Fira Code (SIL Open Font License, `licenses/*-OFL.txt`).
 
 It is a simulation; nothing here drives a real robot.

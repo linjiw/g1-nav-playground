@@ -44,28 +44,46 @@ export class Floor {
   }
   // the sheet covers the course with a margin
   fit(boxes, points) {
-    const x = [-1.5], y = [-1.6, 1.4]; // room for the name
+    const x = [-1.5], y = [-1.6];
     for (const b of boxes) { const r = Math.hypot(...b.half_xy), c = Math.abs(Math.cos(b.yaw)), s = Math.abs(Math.sin(b.yaw)), ex = Math.min(r, c * b.half_xy[0] + s * b.half_xy[1]), ey = Math.min(r, s * b.half_xy[0] + c * b.half_xy[1]); x.push(b.center_xy[0] - ex, b.center_xy[0] + ex); y.push(b.center_xy[1] - ey, b.center_xy[1] + ey); }
     for (const q of points) { x.push(q[0]); y.push(q[1]); }
     this.uniforms.uSheet.value.set(Math.min(...x) - 1.1, Math.min(...y) - 1.1, Math.max(...x) + 1.4, Math.max(...y) + 1.4);
   }
-  // It reads from where the camera stands: from the side, or on an upright screen from behind the robot, where less of it fits.
-  print(title, line, upright) {
+  // `narrow`: an upright screen, where less of it fits
+  print(title, line, narrow) {
     const g = this.canvas.getContext('2d'), m = 640, words = title.split(' '), face = (px) => `600 ${px}px Fraunces, Georgia, serif`; // m: pixels in a metre
+    const wide = (px, list) => { g.font = face(px); return Math.max(...list.map((w) => g.measureText(w).width)); };
+    const size = Math.min(0.62 * m, narrow ? (100 * 1.75 * m) / wide(100, words) : Infinity), small = (narrow ? 0.165 : 0.19) * m;
     this.said = [title, line];
-    this.upright = upright;
-    g.font = face(100);
-    const size = Math.min(0.62 * m, upright ? (100 * 1.75 * m) / Math.max(...words.map((w) => g.measureText(w).width)) : Infinity);
+    this.ink = [Math.max(wide(size, words), wide(small, [line])) / m, 0.14, 0.56 + ((words.length - 1) * 0.9 + 0.72) * size / m]; // width, lowest and highest ink, in metres
     g.clearRect(0, 0, this.canvas.width, this.canvas.height);
     g.textBaseline = 'alphabetic'; g.fillStyle = INK.ink; g.font = face(size); g.letterSpacing = `${-0.02 * size}px`;
-    words.forEach((w, i) => g.fillText(w, 0, this.canvas.height - 0.5 * m - (words.length - 1 - i) * 0.9 * size));
-    g.fillStyle = INK.plan; g.font = face((upright ? 0.165 : 0.19) * m); g.letterSpacing = '0px';
-    g.fillText(line, 0.02 * m, this.canvas.height - 0.21 * m);
+    words.forEach((w, i) => g.fillText(w, 0, this.canvas.height - 0.56 * m - (words.length - 1 - i) * 0.9 * size));
+    g.fillStyle = INK.plan; g.font = face(small); g.letterSpacing = '0px';
+    g.fillText(line, 0.02 * m, this.canvas.height - 0.18 * m);
     this.type.needsUpdate = true;
-    this.name.rotation.z = upright ? -Math.PI / 2 : 0;
-    this.name.position.set(...(upright ? [-1.8, 1.3] : [-2.2, 0.42]), 0);
   }
-  turn(upright) { if (this.said && upright !== this.upright) this.print(...this.said, upright); }
+  // Where the name lies: it reads from where the camera stands (from the side, or from behind the robot on an upright
+  // screen, `way` being the direction to the goal) and it moves until nothing hides it. `free` says whether a point on the
+  // floor can be seen. Without a good place it is left out.
+  place(narrow, way, free) {
+    const angle = narrow ? way - Math.PI / 2 : 0, turn = narrow ? way : 0, [w, lo, hi] = this.ink, cos = Math.cos, sin = Math.sin;
+    const at = (x, y, u, v) => [x + u * cos(angle) - v * sin(angle), y + u * sin(angle) + v * cos(angle)];
+    let best = null;
+    for (let i = -5; i <= 5; i++) for (let j = -5; j <= 5; j++) {
+      const a = (narrow ? -1.85 : -2.2) + 0.3 * i, b = (narrow ? 1.3 : 0.4) + 0.3 * j, x = a * cos(turn) - b * sin(turn), y = a * sin(turn) + b * cos(turn);
+      let hidden = 0;
+      for (const u of [0, 0.25, 0.5, 0.75, 1]) for (const v of [lo, (lo + hi) / 2, hi]) if (!free(...at(x, y, u * w, v))) hidden++;
+      const cost = hidden + 0.12 * Math.hypot(i, j);
+      if (!best || cost < best.cost) best = { cost, hidden, x, y };
+    }
+    this.name.visible = best.hidden < 4;
+    if (!this.name.visible) return;
+    this.name.position.set(best.x, best.y, 0);
+    this.name.rotation.z = angle;
+    const s = this.uniforms.uSheet.value; // the sheet goes under all of it
+    for (const [x, y] of [at(best.x, best.y, 0, 0), at(best.x, best.y, w, 0), at(best.x, best.y, 0, hi), at(best.x, best.y, w, hi)]) s.set(Math.min(s.x, x - 0.4), Math.min(s.y, y - 0.4), Math.max(s.z, x + 0.4), Math.max(s.w, y + 0.4));
+  }
 }
 
 // a band on the floor from pairs of numbers, in one piece or in dashes: lines of one pixel are too thin on paper

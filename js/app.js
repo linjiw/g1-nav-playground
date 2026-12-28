@@ -32,6 +32,7 @@ renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.shadowMap.autoUpdate = false;
+renderer.shadowMap.needsUpdate = true; // the first picture, too: a shadow map that was never drawn darkens the floor
 renderer.toneMapping = THREE.NeutralToneMapping;
 el('view').appendChild(renderer.domElement);
 
@@ -41,7 +42,9 @@ let light = studio(renderer);
 scene.environment = light.texture;
 scene.environmentIntensity = 0.62;
 const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.05, 150);
+camera.position.set(-3.4, 3.9, 4.6);
 const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.8, 0);
 controls.enableDamping = true;
 controls.dampingFactor = 0.1;
 controls.minDistance = 1.6;
@@ -529,8 +532,10 @@ let posedTime = null, lastDisplayedTime = null;
 // A visitor who has turned or zoomed it keeps their own view in the following runs, until Restart or a course in the panel.
 const UP = new THREE.Vector3(0, 1, 0);
 let runWay = 0; // the direction that the view of this run is based on
+const upright = () => camera.aspect <= 0.8;
+let standsUpright = upright();
 function viewpoint(own) {
-  const g = S.episode && S.episode.goal, before = runWay, wide = !g || camera.aspect > 0.8;
+  const g = S.episode && S.episode.goal, before = runWay, wide = !g || !upright();
   runWay = wide ? 0 : Math.atan2(g[1] - S.ticks[0].q[1], g[0] - S.ticks[0].q[0]) - 0.45;
   if (own) return own.applyAxisAngle(UP, runWay - before);
   return wide ? new THREE.Vector3(-3.4, 3.1, 4.6) : new THREE.Vector3(-6.4 * Math.cos(runWay), 4.4, 6.4 * Math.sin(runWay));
@@ -543,11 +548,39 @@ function centre() {
   camera.setViewOffset(w, h, -left / 2, Math.round((h - top - low) / 2), w, h);
   needsRender = true;
 }
+// The name of the course goes where the standard view of the start shows it: inside the free part of the picture, with no
+// obstacle and not the robot in front of it, and clear of the goals.
+function placeName() {
+  if (!floor.said) return;
+  const g = S.episode.goal, q = S.ticks[0].q, way = g ? Math.atan2(g[1] - q[1], g[0] - q[0]) : 0, narrow = upright() && !!g, back = way - 0.45;
+  const eye = camera.clone(), from = narrow ? [-6.4 * Math.cos(back), -6.4 * Math.sin(back), 4.4] : [-3.4, -4.6, 3.1];
+  eye.position.set(q[0] + from[0], 0.8 + from[2], -(q[1] + from[1]));
+  eye.lookAt(q[0], 0.8, -q[1]);
+  eye.updateMatrixWorld();
+  const e = [q[0] + from[0], q[1] + from[1], 0.8 + from[2]], phone = small.matches, open = !document.body.classList.contains('side-closed');
+  const left = !phone && open ? el('side').offsetWidth : 0, top = document.querySelector('.brand').getBoundingClientRect().bottom, low = document.querySelector('.dock').getBoundingClientRect().top - 64;
+  const things = [...S.episode.boxes, { center_xy: [q[0], q[1]], half_xy: [0.3, 0.3], yaw: 0, z_bottom: 0, z_top: 1.35 }];
+  const goals = S.recorded ? S.recorded.markers.map((m) => m.goal) : g ? [g] : [], v = new THREE.Vector3();
+  const crosses = (b, x, y) => { // the straight line from the eye to a point on the floor, in the frame of the box
+    const c = Math.cos(b.yaw), s = Math.sin(b.yaw), to = [x, y, 0.01], turn = (p) => [c * (p[0] - b.center_xy[0]) + s * (p[1] - b.center_xy[1]), c * (p[1] - b.center_xy[1]) - s * (p[0] - b.center_xy[0]), p[2]];
+    const a = turn(e), d = turn(to).map((n, k) => n - a[k]), half = [[-b.half_xy[0] - 0.06, b.half_xy[0] + 0.06], [-b.half_xy[1] - 0.06, b.half_xy[1] + 0.06], [b.z_bottom, b.z_top]];
+    let t0 = 0, t1 = 1;
+    for (let k = 0; k < 3; k++) { const u = (half[k][0] - a[k]) / (d[k] || 1e-9), w = (half[k][1] - a[k]) / (d[k] || 1e-9); t0 = Math.max(t0, Math.min(u, w)); t1 = Math.min(t1, Math.max(u, w)); }
+    return t0 < t1;
+  };
+  floor.place(narrow, way, (x, y) => {
+    v.set(x, 0, -y).project(eye);
+    const px = ((v.x + 1) / 2) * innerWidth, py = ((1 - v.y) / 2) * innerHeight;
+    return px > left + 14 && px < innerWidth - 14 && py > top + 10 && py < low && !goals.some((m) => Math.hypot(m[0] - x, m[1] - y) < 0.5) && !things.some((b) => crosses(b, x, y));
+  });
+}
 function follow(q, dt) {
   const p = new THREE.Vector3(q[0], 0.8, -q[1]);
   if (!camFollow) {
     const view = viewpoint(ownView && camera.position.clone().sub(controls.target));
     camFollow = p.clone(); controls.target.copy(p); camera.position.copy(p).add(view);
+    standsUpright = upright();
+    placeName();
     key.position.set(p.x + 4, 9, p.z + 3); key.target.position.copy(p);
     needsRender = renderer.shadowMap.needsUpdate = true;
     return;
@@ -574,6 +607,7 @@ function frame(dt) {
   const poseChanged = S.disp !== posedTime;
   if (poseChanged) {
     hero.pose(q);
+    hero.visible = true;
     posedTime = S.disp;
     needsRender = renderer.shadowMap.needsUpdate = true;
   }
@@ -628,7 +662,11 @@ renderer.setAnimationLoop((now) => {
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   centre(); // updates the projection as well
-  floor.turn(camera.aspect <= 0.8);
+  if (upright() !== standsUpright) { // the phone was turned: the standard view of the new shape
+    if (floor.said) floor.print(...floor.said, upright());
+    ownView = false;
+    camFollow = null;
+  }
   renderer.setSize(innerWidth, innerHeight);
 });
 
@@ -662,7 +700,7 @@ async function act(op, extra = {}) {
 function renderLink(down = false) {
   const pill = el('link'), btn = el('wheel');
   let text, cls = 'live', showBtn = false, btnText = '';
-  if (S.recorded && CONFIG.recordedOnly) { text = coarse ? 'Recorded run. Tap Courses to choose another.' : 'Recorded runs. Pick a course or click a yellow ring.'; cls = 'rec'; }
+  if (S.recorded && CONFIG.recordedOnly) { text = small.matches ? 'Recorded run. Tap Courses to choose another.' : `Recorded runs. Pick a course or ${coarse ? 'tap' : 'click'} a yellow ring.`; cls = 'rec'; }
   else if (S.recorded) { text = 'Recorded runs · the live demo is offline'; cls = 'rec'; showBtn = true; btnText = 'Try live'; }
   else if (down) { text = 'Reconnecting to the live server…'; cls = 'down'; }
   else if (!publicLive()) text = 'Live · running on this machine';
@@ -793,9 +831,9 @@ renderer.domElement.addEventListener('pointermove', (e) => {
 renderer.domElement.addEventListener('pointerup', (e) => {
   if (dragBox) { dragBox = null; controls.enabled = true; buildObstacles(S.edit.boxes, true); pick(S.edit.sel); press = null; return; }
   if (!press) return;
-  const tap = Math.hypot(e.clientX - press.x, e.clientY - press.y) < 8 && e.timeStamp - press.t < 450;
+  const still = Math.hypot(e.clientX - press.x, e.clientY - press.y) < 8, short = e.timeStamp - press.t < 450;
   press = null;
-  if (!tap || S.edit || closeSheet()) return;
+  if (!still || S.edit || closeSheet() || !short) return; // beside the open panel a long press closes it, too
   const p = onFloor(e);
   if (p) clickFloor(p.x, p.y);
 });
@@ -901,6 +939,7 @@ function resetScene() {
   camFollow = null; // the standard view again
   replayRun();
 }
+const unbroken = (text) => text.replace(/(\d) m\b/g, '$1\u00a0m'); // a number stays with its unit
 function renderScenes() {
   const box = el('scenes');
   if (box.childElementCount !== S.scenes.length) {
@@ -920,7 +959,7 @@ function renderScenes() {
   const s = sceneOf(cur);
   el('course-no').textContent = s ? `Course ${S.scenes.indexOf(s) + 1} of ${S.scenes.length}` : '';
   el('course-name').textContent = s ? s.name : cur === 'custom' ? 'Your layout' : '';
-  el('blurb').textContent = s ? s.blurb : cur === 'custom' ? 'Your own layout.' : '';
+  el('blurb').textContent = s ? unbroken(s.blurb) : cur === 'custom' ? 'Your own layout.' : '';
 }
 function showPanel(open) {
   document.body.classList.toggle('side-closed', !open);
@@ -1084,9 +1123,8 @@ async function playRecorded(file) {
   S.episode = { boxes: run.boxes, goal: run.meta.goal, scene: run.meta.scene, episode: file, replan_ticks: 8, speed: 1, paused: false };
   resetRun();
   buildObstacles(run.boxes);
-  const at = (type) => run.events.find((e) => e.type === type).t;
   floor.fit(run.boxes, [...S.recorded.markers.map((m) => m.goal), ...run.frames.map((f) => f.q)]);
-  floor.print(sceneOf(run.meta.scene)?.name || run.meta.scene, `${run.plans.length} plans, goal in ${(at('reached') - at('goal')).toFixed(1)} s`, camera.aspect <= 0.8);
+  floor.print(sceneOf(run.meta.scene)?.name || run.meta.scene, `Goal in ${(run.events.find((e) => e.type === 'reached').t - run.events.find((e) => e.type === 'goal').t).toFixed(1)} s`, camera.aspect <= 0.8);
   S.ticks = run.frames;
   S.plans = run.plans;
   S.events = run.events;
@@ -1095,7 +1133,7 @@ async function playRecorded(file) {
   camFollow = null;
   setView('replay');
   hideHint();
-  if (course && document.body.classList.contains('side-closed')) toast(`${course.name}. ${course.blurb}`); // else the panel says it
+  if (course && document.body.classList.contains('side-closed')) toast(unbroken(`${course.name}. ${course.blurb}`)); // else the panel says it
   return true;
 }
 async function goLive(manual = false) {
@@ -1146,7 +1184,7 @@ async function start() {
   document.body.classList.toggle('static-site', CONFIG.recordedOnly);
   if (CONFIG.local) LOCAL = await import('./local.js');
   buildPanel();
-  await Promise.race([Promise.all(['600 40px Fraunces', '400 16px Roboto', '500 16px Roboto', '400 13px "Fira Code"'].map((f) => document.fonts.load(f))), new Promise((ok) => setTimeout(ok, 1500))]); // the type on the floor is drawn once
+  await Promise.race([Promise.all(['600 40px Fraunces', '400 16px Roboto', '500 16px Roboto', '400 13px "Fira Code"'].map((f) => document.fonts.load(f).catch(() => null))), new Promise((ok) => setTimeout(ok, 1500))]); // the type on the floor is drawn once
   centre();
   S.client = CONFIG.recordedOnly ? null : await clientIdentity();
   const modelP = loadRobotModel(CONFIG.model, (got, total) => setLoad('load-model', total ? (0.95 * got) / total : 0.5,
@@ -1155,6 +1193,7 @@ async function start() {
   const linkP = goLive().then(() => null, (error) => error);
   const model = await modelP;
   hero = new Robot(model, { material: solidMaterials() });
+  hero.visible = false; // until it has its first pose
   inputGhost = new Robot(model, { lod: 'lite', material: ghostMaterial(INK.body, 0.3, 10), shadows: false });
   refGhost = new Robot(model, { lod: 'lite', material: ghostMaterial(INK.plan, 0.22, 12), shadows: false });
   endGhost = new Robot(model, { lod: 'lite', material: ghostMaterial(INK.plan, 0.36, 14), shadows: false });
@@ -1171,7 +1210,7 @@ async function start() {
 }
 start().catch((e) => {
   console.error(e);
-  el('load-error').textContent = `${String(e.message || e)} Check your connection and retry.`;
+  el('load-error').textContent = `${String(e.message || e).replace(/\.?$/, '.')} Check your connection and retry.`;
   el('load-retry').hidden = false;
 });
 el('load-retry').onclick = () => location.reload();

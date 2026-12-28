@@ -306,7 +306,8 @@ try {
   const phoneGoal = () => phone.evaluate(() => { const { S } = NAV; S.view = 'replay'; S.disp = S.events.find((e) => e.type === 'reached').t; });
   await phoneGoal(); await phone.waitForSelector('#end:not([hidden])'); await phone.tap('#end-course'); assert.equal(await phoneRuns('open'), 'slalom');
   await phoneGoal(); assert.equal(await phoneRuns('slalom'), 'lowbar');
-  await phoneGoal(); await phone.tap('#menu'); await phone.waitForFunction(() => NAV.S.waiting); await pause(1700); assert.equal(await phone.evaluate(() => NAV.S.episode.scene), 'lowbar');
+  // The panel is opened first: on a busy computer a tap can take longer than the page waits at the end of a run.
+  await phone.tap('#menu'); await phone.waitForFunction(() => !document.body.classList.contains('side-closed')); await phoneGoal(); await phone.waitForFunction(() => NAV.S.waiting); await pause(1700); assert.equal(await phone.evaluate(() => NAV.S.episode.scene), 'lowbar');
   await phone.tap('#menu'); assert.equal(await phoneRuns('lowbar'), 'corridor');
   assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await frames(phone);
@@ -337,6 +338,35 @@ try {
   await recovery.waitForFunction(() => window.NAV, { timeout: 30000 });
   check('startup failure offers a working retry');
   await recovery.close();
+  // Without the web fonts the page starts all the same. While it loads it shows no control of the live server and no shadow
+  // that nothing has cast.
+  const bare = await browser.newPage(); let hold = []; await bare.setViewport({ width: 1280, height: 800 });
+  await bare.setRequestInterception(true);
+  bare.on('request', (r) => { if (r.url().endsWith('.woff2')) r.abort(); else if (hold && /robot\.bin|runs\//.test(r.url())) hold.push(r); else r.continue(); });
+  bare.on('pageerror', (e) => errors.push(e.message));
+  await bare.goto(site, { waitUntil: 'domcontentloaded' });
+  await bare.waitForFunction(() => document.querySelector('#view canvas') && document.body.classList.contains('static-site'));
+  while (hold.length < 2) await pause(50);
+  await pause(300);
+  assert.equal(await bare.$eval('#shove', (e) => e.checkVisibility()), false);
+  const grey = async (x, y) => { const shot = await bare.screenshot({ clip: { x, y, width: 1, height: 1 }, encoding: 'base64' }); return bare.evaluate(async (png) => { const i = new Image(); i.src = `data:image/png;base64,${png}`; await i.decode(); const g = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d'); g.drawImage(i, 0, 0); return g.getImageData(0, 0, 1, 1).data[0]; }, shot); };
+  for (const at of [[1000, 650], [1250, 400], [640, 660]]) assert.ok(await grey(...at) > 215, `a shadow on the empty floor at ${at}`);
+  const held = hold; hold = null; held.forEach((r) => r.continue());
+  await bare.waitForFunction(() => window.NAV && document.body.classList.contains('ready'), { timeout: 30000 });
+  await bare.close();
+  check('the page starts without its fonts and loads without stray controls or shadows');
+
+  // A phone that is turned shows the standard view of its new shape, with the name of the course along the picture.
+  const turned = await browser.newPage(); turned.on('pageerror', (e) => errors.push(e.message));
+  await turned.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true }); await turned.goto(site); await turned.waitForFunction(() => window.NAV);
+  const slope = () => turned.evaluate(async () => { for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+    const { floor, camera } = NAV, n = floor.name, at = (u) => { const v = n.position.clone().set(u, 0, 0).applyMatrix4(n.matrixWorld).project(camera); return [v.x * innerWidth, -v.y * innerHeight]; }, a = at(0), b = at(1);
+    return (Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI; });
+  assert.ok(Math.abs(await slope()) < 40); await turned.touchscreen.tap(195, 200);
+  await turned.setViewport({ width: 844, height: 390, isMobile: true, hasTouch: true }); assert.ok(Math.abs(await slope()) < 40, 'on its side');
+  await turned.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true }); assert.ok(Math.abs(await slope()) < 40, 'and back');
+  await turned.close();
+  check('the name on the floor follows the turning of a phone');
   assert.deepEqual(errors, []);
   check('no uncaught browser errors');
 

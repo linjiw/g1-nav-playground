@@ -18,8 +18,8 @@ try {
     const { S, camera, controls, floor } = NAV, frame = () => new Promise(requestAnimationFrame);
     await NAV.playRecorded('lowbar-0.json');
     S.view = 'review'; S.disp = 3.4;
-    floor.name.visible = false; // the title says it
     for (let i = 0; i < 5; i++) await frame();
+    floor.name.visible = false; // the title says it
     camera.position.sub(controls.target).multiplyScalar(0.74).add(controls.target); // closer
     camera.setViewOffset(innerWidth, innerHeight, -150, -95, innerWidth, innerHeight); // the robot right of and below the title
     for (let i = 0; i < 60; i++) await frame(); // the wall in front has faded
