@@ -1,19 +1,29 @@
 # G1 Nav Playground
 
-A simulated Unitree G1 walks to a goal through obstacles. A flow-matching whole-body planner picks the way (routing,
-ducking under bars, tucking the arms, turning sideways through gaps) and NVIDIA's SONIC tracker walks it in MuJoCo.
+A learned whole-body planner walks a simulated Unitree G1 through obstacles. In these runs the robot ducks under a bar, draws
+its arms in and turns sideways through a gap.
 
-Every run here was recorded from the real planner and SONIC; the page replays each tick and plan as it happened. Pick a playground, then click an amber ring to watch the robot walk to it.
+**[Open the playground](https://linjiw.github.io/g1-nav-playground/)**: pick one of eight courses, or click an amber ring, and
+watch the run in 3D with every plan. The 12 runs are selected runs that reach the goal. They were recorded in simulation, and
+the page replays them step by step.
 
-This repository is the page only: no model weights and no planner code. Built on 2026-10-29.
+Made by [Linji (Joey) Wang](https://linjiw.github.io/), robotics Ph.D. student at George Mason University:
+[research](https://linjiw.github.io/research/), [resume](https://linjiw.github.io/cv/), [joewwang@outlook.com](mailto:joewwang@outlook.com).
 
-Credits: Unitree G1 model © Unitree Robotics (BSD-3-Clause, `licenses/unitree-BSD-3-Clause.txt`; meshes simplified).
-SONIC © NVIDIA (NVIDIA Open Model License; it runs on the server only). three.js (MIT, `vendor/three/LICENSE`).
-Icons: Lucide (ISC). It is a simulation; nothing here drives a real robot.
+This repository holds the page and its recorded runs. The planner and its model weights are not in it, and the page asks no
+server but its own.
+
+## Credits
+
+- Unitree G1 model © Unitree Robotics (BSD-3-Clause, `licenses/unitree-BSD-3-Clause.txt`; meshes simplified).
+- The whole-body controller in the recordings is SONIC, © NVIDIA (NVIDIA Open Model License). It is not part of this page.
+- three.js (MIT, `vendor/three/LICENSE`), icons from Lucide (ISC), typeface Inter (SIL Open Font License, `licenses/Inter-OFL.txt`).
+
+It is a simulation; nothing here drives a real robot.
 
 ## Development checks
 
-The page stays buildless; Node dependencies are only for regression tests. Use Node 22+.
+The page has no build step. Node 22 or newer and the packages are needed for the tests only.
 
 ```sh
 npm ci
@@ -27,11 +37,12 @@ With that server running, in another terminal:
 CHROME=/path/to/chrome npm run test:browser
 ```
 
-`CHROME` defaults to `/opt/google/chrome/chrome`. `SITE` can override the default test URL,
-`http://127.0.0.1:8672`. The browser suite checks every recorded plan transition, delayed and failed downloads,
-reset/scrub/keyboard controls, a full replay, repeated scene changes, paused rendering, startup recovery, and a touch
-viewport. Results and desktop/phone screenshots are written to the ignored `test-results/` directory.
+`CHROME` defaults to `/opt/google/chrome/chrome`, and `SITE` replaces the default address `http://127.0.0.1:8672`. The browser
+test steps through every plan of all 12 runs. It also checks slow and failed downloads, every control by keyboard, and what
+happens at the end of a run. A phone must have targets of 44 px and a free view of the robot, and a browser without WebGL or
+JavaScript must get its message. Results and pictures go to `test-results/`, which git ignores.
 
-Recorded trajectories are preserved. All 12 bundled runs report zero obstacle-contact events and no falls. Course
-reaches its goal during the run but finishes 0.429 m from it, just beyond the 0.4 m arrival radius; the status reports
-“Stopped near the goal” in that case. Predicted ghost poses are optional overlays, distinct from the solid robot.
+`node tools/og.mjs` draws the picture of a shared link, `og.png`, from the page itself.
+
+All 12 runs reach the goal, which means that the robot comes within 0.4 m of it, without touching an obstacle. In the full
+course it then comes to rest 0.429 m from the goal, just outside that radius.

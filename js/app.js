@@ -17,9 +17,16 @@ const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 const HUE = { input: 0xa78bfa, plan: 0x2dd4bf, goal: 0xf59e0b, bad: 0xf87171, cand: 0xe5e7eb, trail: 0xe5e7eb, route: 0xe5e7eb };
 const MAX_TICKS_KEPT = 30000; // 10 min
 const coarse = matchMedia('(pointer: coarse)').matches;
+const small = matchMedia('(max-width: 760px), (max-height: 430px)'); // a phone, upright or on its side: the panel is closed until it is needed
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 // ---------------------------------------------------------------------------------------------------------- 3D
-const renderer = new THREE.WebGLRenderer({ antialias: !coarse, powerPreference: 'high-performance' });
+let renderer;
+try { renderer = new THREE.WebGLRenderer({ antialias: !coarse, powerPreference: 'high-performance' }); } catch (e) {
+  document.body.classList.add('no-3d');
+  el('load-error').innerHTML = 'This browser cannot draw the 3D view. Four of the runs play as clips on <a href="https://github.com/linjiw">github.com/linjiw</a>.';
+  throw e; // nothing below works without it
+}
 renderer.setPixelRatio(Math.min(devicePixelRatio, coarse ? 1.5 : 1.75));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
@@ -44,6 +51,9 @@ controls.screenSpacePanning = false;
 let needsRender = true;
 let occlusionDirty = true;
 controls.addEventListener('change', () => { needsRender = occlusionDirty = true; });
+let turning = false, ownView = false; // the visitor turns or zooms the view right now; they have done so since the standard view
+controls.addEventListener('start', () => { turning = true; ownView ||= !!camFollow; }); // before the first run there is no view to keep
+controls.addEventListener('end', () => { turning = false; });
 renderer.domElement.addEventListener('webglcontextrestored', () => {
   needsRender = renderer.shadowMap.needsUpdate = true;
 });
@@ -105,8 +115,10 @@ const S = {
   disp: null, rate: 0, prod: 1, view: 'live', replaySpeed: 1, // live (follow the newest tick) | review (scrubbed) | replay
   arrivals: [], shown: null, planCursor: -1, eventCursor: -1, edit: null, recorded: null, runs: [],
   goalHint: true, lastDrive: false,
+  onward: 0, ended: null, // recorded runs: how many the page still starts by itself; the run whose end is on the screen
+  waiting: false, free: 0, // the run is over and the page will go on; seconds since the visitor was last busy
 };
-const ui = { candidates: !coarse, plan: true, route: true, ghosts: false, reference: false, trail: true };
+const ui = { candidates: !coarse, plan: true, route: true, ghosts: true, input: false, reference: false, trail: true };
 let hero, inputGhost, endGhost, refGhost;
 let LOCAL = null; // ./local.js when this machine's server serves the page (raw rule names, plan times, refine switch)
 
@@ -233,8 +245,9 @@ const _ray = new THREE.Raycaster(), _a = new THREE.Vector3(), _b = new THREE.Vec
 function seeThrough(q) {
   // obstacles between the camera and the robot fade, so walls never hide it
   const hit = new Set(), meshes = solids.map((s) => s.mesh);
-  for (const z of [0.3, 0.75, 1.2]) {
-    _b.set(q[0], q[1], z).applyMatrix4(zup.matrixWorld);
+  const dx = camera.position.x - q[0], dy = -camera.position.z - q[1], l = Math.hypot(dx, dy) || 1; // the camera, seen from the robot
+  for (const z of [0.3, 0.75, 1.2]) for (const s of [-0.4, 0, 0.4]) {
+    _b.set(q[0] - (s * dy) / l, q[1] + (s * dx) / l, z).applyMatrix4(zup.matrixWorld);
     _a.subVectors(_b, camera.position);
     _ray.set(camera.position, _a.clone().normalize());
     _ray.far = Math.max(0, _a.length() - 0.25);
@@ -270,6 +283,7 @@ function resetRun() {
   S.ticks = []; S.plans = []; S.events = []; S.disp = null; S.arrivals = [];
   S.shown = null; S.planCursor = -1; S.eventCursor = -1; S.trailAt = -1;
   S.marksKey = null;
+  S.waiting = false;
   posedTime = null;
   lastDisplayedTime = null;
   needsRender = true;
@@ -361,9 +375,10 @@ function advance(dt) {
     S.disp = Math.min(head, S.disp + S.replaySpeed * dt);
     if (S.disp >= head) {
       if (S.source && S.source.kind === 'live') setView('live');
-      else { S.view = 'review'; renderPlayback(); }
+      else { S.view = 'review'; S.waiting = S.onward > 0 && !calm.matches && !S.pendingScene; renderPlayback(); }
     }
   } else S.rate = 0;
+  if (S.waiting && S.free >= PATIENCE) { S.waiting = false; S.onward--; playRecorded(following().file); }
   S.disp = Math.max(first, S.disp);
 }
 function tickIndex(t) {
@@ -379,7 +394,7 @@ function latestAt(list, t) {
 
 // ---------------------------------------------------------------------------------------------------------- HUD
 const RULE = {
-  nearest_safe: 'Nearest safe', nearest_safe_checked: 'Nearest safe, checked', resampled: 'Resampled', resampled_checked: 'Resampled, checked',
+  nearest_safe: 'Nearest safe', nearest_safe_checked: 'Nearest safe', resampled: 'Resampled', resampled_checked: 'Resampled',
   stop: 'No safe motion · hold', stop_checked: 'No safe motion · hold', most_clearance: 'Most clearance', most_clearance_checked: 'Most clearance',
   committed: 'Committed', committed_checked: 'Committed', continue: 'Continue', duck_release: 'Duck release', duck_release_checked: 'Duck release', stand: 'Stand',
 };
@@ -440,7 +455,7 @@ function logEvent(e, notify = true) {
   else if (e.type === 'reached') {
     const g = [...S.events].reverse().find((x) => x.type === 'goal' && x.t <= e.t), dur = e.t - (g ? g.t : 0);
     logLine('flag', 'Reached the goal', `${dur.toFixed(1)} s`);
-    if (notify) toast(`Reached the goal in ${dur.toFixed(1)} s of sim time`);
+    if (notify) toast(`Reached the goal in ${dur.toFixed(1)} s of simulated time`);
   }
   else if (e.type === 'contact') logLine('triangle-alert', 'Touched an obstacle', `${e.force_n} N`, true);
   else if (e.type === 'fall') { logLine('triangle-alert', 'Fell', `pelvis ${e.height_m} m`, true); if (notify) toast('The robot fell. Reset to try again.', true); }
@@ -476,10 +491,7 @@ function hud(dt, f, p) {
   hudClock = 0;
   const mode = f ? f.mode : 'idle';
   let state = MODE[mode] || mode;
-  if (mode === 'hold' && S.events.some((e) => e.type === 'reached' && e.t <= S.disp + 1e-9)) {
-    const goal = S.episode?.goal;
-    state = goal && f && Math.hypot(f.q[0] - goal[0], f.q[1] - goal[1]) > 0.4 ? 'Stopped near the goal' : 'At the goal';
-  }
+  if (mode === 'hold' && S.events.some((e) => e.type === 'reached' && e.t <= S.disp + 1e-9)) state = 'Reached the goal';
   if (mode === 'navigate' && p && p.tick > 0 && skills(p).length) state = `Walking · ${skills(p).join(' · ')}`;
   if (S.status && S.status.paused && S.view === 'live') state = `Paused · ${state}`;
   el('state').textContent = state;
@@ -493,6 +505,7 @@ function hud(dt, f, p) {
     (S.view === 'live' && newest === 'navigate' && (mode === 'idle' || mode === 'hold') ? 'Planning the first step…' : '');
   if (cap) el('caption').textContent = cap; // keep the last words while it fades out
   el('caption').classList.toggle('on', !!cap);
+  document.body.classList.toggle('captioned', !!cap); // a small screen shows one message at a time
   // plan bar: the plan being tracked, the playhead inside it, the next replan
   const bar = el('planbar');
   if (p && f && p.tick <= f.tick && (mode === 'navigate' || mode === 'settle' || mode === 'hold')) {
@@ -500,7 +513,7 @@ function hud(dt, f, p) {
     bar.style.setProperty('--at', `${Math.min(1, off / (n - 1)) * 100}%`);
     bar.style.setProperty('--next', `${Math.min(1, p.next_due / (n - 1)) * 100}%`);
     bar.classList.remove('idle');
-    el('plan-label').textContent = mode === 'hold' ? `plan ${p.n} · held at its last frame` : `plan ${p.n} · ${(n * DT).toFixed(1)} s ahead · ${p.candidates} candidates · ${ruleText(p.rule)}`;
+    el('plan-label').textContent = mode === 'hold' ? `${state} · ${p.n} plans` : `plan ${p.n} · ${(n * DT).toFixed(1)} s ahead · ${p.candidates} candidates · ${ruleText(p.rule)}`;
   } else {
     bar.classList.add('idle');
     el('plan-label').textContent = mode === 'fallen' ? 'fallen' : 'no plan · standing';
@@ -520,6 +533,9 @@ function hud(dt, f, p) {
       el('marks').innerHTML = m.join('');
     }
     el('run-time').textContent = `${(S.disp - t0).toFixed(1)} / ${span.toFixed(1)} s`;
+    runbar.setAttribute('aria-valuemax', span.toFixed(1));
+    runbar.setAttribute('aria-valuenow', (S.disp - t0).toFixed(1));
+    runbar.setAttribute('aria-valuetext', `${(S.disp - t0).toFixed(1)} of ${span.toFixed(1)} seconds`);
   }
 }
 
@@ -527,15 +543,36 @@ function hud(dt, f, p) {
 const _q = new Float64Array(NQ);
 let camFollow = null;
 let posedTime = null, lastDisplayedTime = null;
+// Where the camera stands, seen from the robot. An upright screen is too narrow for a view from the side, so there the
+// camera stands behind the robot and further back, and the way to the goal runs up the picture.
+// A visitor who has turned or zoomed it keeps their own view in the following runs, until Restart or a course in the panel.
+const UP = new THREE.Vector3(0, 1, 0);
+let runWay = 0; // the direction that the view of this run is based on
+function viewpoint(own) {
+  const g = S.episode && S.episode.goal, before = runWay, wide = !g || camera.aspect > 0.8;
+  runWay = wide ? 0 : Math.atan2(g[1] - S.ticks[0].q[1], g[0] - S.ticks[0].q[0]) - 0.45;
+  if (own) return own.applyAxisAngle(UP, runWay - before);
+  return wide ? new THREE.Vector3(-3.4, 3.1, 4.6) : new THREE.Vector3(-6.4 * Math.cos(runWay), 4.4, 6.4 * Math.sin(runWay));
+}
+// On a small screen the header and the time bar leave a strip in between, on a tablet the panel leaves the right side:
+// put the robot in the middle of what is free.
+function centre() {
+  const w = innerWidth, h = innerHeight, phone = small.matches;
+  const top = phone ? document.querySelector('.brand').getBoundingClientRect().bottom : 0, low = phone ? document.querySelector('.dock').getBoundingClientRect().top - 50 : h;
+  const left = !phone && w < 1100 && !document.body.classList.contains('side-closed') ? 286 : 0;
+  camera.setViewOffset(w, h, -left / 2, Math.round((h - top - low) / 2), w, h);
+  needsRender = true;
+}
 function follow(q, dt) {
   const p = new THREE.Vector3(q[0], 0.8, -q[1]);
   if (!camFollow) {
-    camFollow = p.clone(); controls.target.copy(p); camera.position.set(p.x - 3.4, 3.9, p.z + 4.6);
+    const view = viewpoint(ownView && camera.position.clone().sub(controls.target));
+    camFollow = p.clone(); controls.target.copy(p); camera.position.copy(p).add(view);
     key.position.set(p.x + 4, 9, p.z + 3); key.target.position.copy(p);
     needsRender = renderer.shadowMap.needsUpdate = true;
     return;
   }
-  const k = 1 - Math.exp(-dt * 4); // smooth, so a shove or a stumble does not jerk the view
+  const k = p.distanceTo(camFollow) > 1.5 ? 1 : 1 - Math.exp(-dt * 4); // smooth, so a stumble does not jerk the view; a jump in time takes the camera along
   const d = p.clone().sub(camFollow).multiplyScalar(k);
   if (d.lengthSq() < 1e-10) return;
   camFollow.add(d);
@@ -547,6 +584,8 @@ function follow(q, dt) {
 }
 
 function frame(dt) {
+  pointed = Math.max(0, pointed - dt);
+  S.free = busy() ? 0 : S.free + dt;
   advance(dt);
   if (!hero || !S.ticks.length) return;
   const i = tickIndex(S.disp), a = S.ticks[i], b = S.ticks[Math.min(i + 1, S.ticks.length - 1)];
@@ -574,7 +613,8 @@ function frame(dt) {
   fan.visible = ui.candidates && show;
   path.visible = steer.visible = nextReplan.visible = ui.plan && show;
   route.visible = ui.route && show;
-  inputGhost.visible = endGhost.visible = ui.ghosts && show;
+  endGhost.visible = ui.ghosts && show;
+  inputGhost.visible = ui.input && show;
   refGhost.visible = ui.reference && !!p && a.mode !== 'idle' && a.mode !== 'fallen';
   if (refGhost.visible) refGhost.pose(planFrame(p, Math.min(p.frames - 1, Math.max(0, a.tick - p.tick))));
   const goal = S.episode && S.episode.goal;
@@ -593,6 +633,7 @@ function frame(dt) {
   trail.visible = ui.trail && i > 1;
   glowContacts(q, a.force, dt);
   if (!S.edit && (poseChanged || occlusionDirty)) seeThrough(q);
+  renderEnd();
   hud(dt, a, p);
 }
 
@@ -607,10 +648,11 @@ renderer.setAnimationLoop((now) => {
 });
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
-  camera.updateProjectionMatrix();
+  centre(); // updates the projection as well
   renderer.setSize(innerWidth, innerHeight);
-  needsRender = true;
 });
+
+document.addEventListener('visibilitychange', () => { needsRender = true; });
 
 // ---------------------------------------------------------------------------------------------------------- driving
 const live = () => S.source && S.source.kind === 'live';
@@ -640,7 +682,7 @@ async function act(op, extra = {}) {
 function renderLink(down = false) {
   const pill = el('link'), btn = el('wheel');
   let text, cls = 'live', showBtn = false, btnText = '';
-  if (S.recorded && CONFIG.recordedOnly) { text = 'Recorded runs · click an amber ring to replay it'; cls = 'rec'; }
+  if (S.recorded && CONFIG.recordedOnly) { text = coarse ? 'Recorded run. Tap Courses to choose another.' : 'Recorded runs. Pick a course or click an amber ring.'; cls = 'rec'; }
   else if (S.recorded) { text = 'Recorded runs · the live demo is offline'; cls = 'rec'; showBtn = true; btnText = 'Try live'; }
   else if (down) { text = 'Reconnecting to the live server…'; cls = 'down'; }
   else if (!publicLive()) text = 'Live · running on this machine';
@@ -670,6 +712,7 @@ el('wheel').onclick = async () => {
 // ---------------------------------------------------------------------------------------------------------- views
 function setView(v) {
   S.view = v;
+  S.waiting = false;
   needsRender = true;
   renderPlayback();
 }
@@ -706,6 +749,13 @@ function seekTo(time) {
   bar.addEventListener('pointermove', (e) => dragging && seek(e));
   bar.addEventListener('pointerup', () => { dragging = false; });
   bar.addEventListener('pointercancel', () => { dragging = false; });
+  bar.addEventListener('keydown', (e) => {
+    const to = { ArrowLeft: S.disp - 0.5, ArrowDown: S.disp - 0.5, ArrowRight: S.disp + 0.5, ArrowUp: S.disp + 0.5, Home: 0, End: Infinity }[e.key];
+    if (to === undefined || !S.ticks.length) return;
+    e.preventDefault();
+    seekTo(to);
+    setView('review');
+  });
 })();
 el('play').onclick = () => {
   if (!S.ticks.length) return;
@@ -765,15 +815,15 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   if (!press) return;
   const tap = Math.hypot(e.clientX - press.x, e.clientY - press.y) < 8 && performance.now() - press.t < 450;
   press = null;
-  if (!tap || S.edit) return;
+  if (!tap || S.edit || closeSheet()) return;
   const p = onFloor(e);
   if (p) clickFloor(p.x, p.y);
 });
 async function clickFloor(x, y) {
   if (S.recorded) {
     const near = S.recorded.markers.map((m) => ({ m, d: Math.hypot(m.goal[0] - x, m.goal[1] - y) })).sort((a, b) => a.d - b.d)[0];
-    if (near && near.d < 1.2) return playRecorded(near.m.file);
-    return toast(CONFIG.recordedOnly ? 'Each amber ring is a recorded run. Click one to replay it.'
+    if (near && near.d < 1.2) { S.onward = S.runs.length - 1; return playRecorded(near.m.file); }
+    return toast(CONFIG.recordedOnly ? 'Each amber ring is the goal of a recorded run. Pick one to play it.'
       : 'The live demo is offline, so only the marked goals have runs. Pick an amber ring.');
   }
   if (S.status && S.status.mode === 'fallen') return toast('The robot fell. Reset to try again.', true);
@@ -790,7 +840,7 @@ function hideHint() { if (S.goalHint) { S.goalHint = false; el('hint').classList
 addEventListener('keydown', (e) => {
   const t = e.target;
   if (t.closest('input, textarea, select, [contenteditable="true"]') || el('about').open || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (t.closest('button, summary') && ['Space', 'Enter'].includes(e.code)) return;
+  if (t.closest('a, button, summary') && ['Space', 'Enter'].includes(e.code)) return; // the focused control gets its own key
   if (e.repeat) return;
   if (e.code === 'Space') e.preventDefault();
   if (S.edit) return editKey(e);
@@ -798,7 +848,7 @@ addEventListener('keydown', (e) => {
     if (S.recorded) return el('play').click();
     act('pause', { value: !(S.episode && S.episode.paused) });
   } else if (e.code === 'KeyR') resetScene();
-  else if (e.code === 'Escape') S.recorded ? setView('review') : act('stop');
+  else if (e.code === 'Escape') { if (!closeSheet()) S.recorded ? setView('review') : act('stop'); }
   else if (e.code === 'KeyF') shove();
   else if (e.code === 'KeyE') startEdit();
   else if (/^Digit[1-8]$/.test(e.code)) { const s = S.scenes[Number(e.code.slice(5)) - 1]; if (s) chooseScene(s.id); }
@@ -858,12 +908,18 @@ for (const b of document.querySelectorAll('[data-add]')) b.onclick = () => addOb
 
 // ---------------------------------------------------------------------------------------------------------- panel
 function chooseScene(id) {
-  if (S.recorded) return showRecordedScene(id, true);
+  if (S.recorded) { closeSheet(); S.onward = S.runs.length - 1; ownView = false; return showRecordedScene(id, true); }
   act('reset', { scene: id });
 }
+function replayRun() {
+  if (S.ticks.length) seekTo(S.ticks[0].t);
+  setView('replay');
+}
 function resetScene() {
-  if (S.recorded) { if (S.ticks.length) seekTo(S.ticks[0].t); return setView('replay'); }
-  act('reset');
+  if (!S.recorded) return act('reset');
+  ownView = false;
+  camFollow = null; // the standard view again
+  replayRun();
 }
 function renderScenes() {
   const box = el('scenes');
@@ -884,6 +940,18 @@ function renderScenes() {
   const s = sceneOf(cur);
   el('blurb').textContent = s ? s.blurb : cur === 'custom' ? 'Your own layout.' : '';
 }
+function showPanel(open) {
+  document.body.classList.toggle('side-closed', !open);
+  el('menu').setAttribute('aria-expanded', String(open));
+  centre();
+}
+// On a small screen the panel lies over the robot. Returns whether it was open.
+function closeSheet() {
+  if (!small.matches || document.body.classList.contains('side-closed')) return false;
+  if (el('side').contains(document.activeElement)) el('menu').focus({ preventScroll: true });
+  showPanel(false);
+  return true;
+}
 function segmented(id, options, current, pickValue) {
   const box = el(id);
   box.innerHTML = '';
@@ -899,7 +967,6 @@ function segmented(id, options, current, pickValue) {
 function renderControls() {
   const e = S.episode;
   if (!e) return;
-  segmented('replan', [[8, '0.16 s', 'as evaluated'], [16, '0.32 s'], [24, '0.48 s']], e.replan_ticks, (v) => act('option', { key: 'replan_ticks', value: v }));
   segmented('speedcap', [[1, '1×'], [0.5, '½×'], [0.25, '¼×']], e.speed, (v) => act('speed', { value: v }));
   if (LOCAL) LOCAL.syncPlannerSwitch(e);
   el('pause').querySelector('.lbl').textContent = e.paused ? 'Resume' : 'Pause';
@@ -909,7 +976,7 @@ function buildPanel() {
   for (const n of document.querySelectorAll('[data-icon]')) n.innerHTML = icon(n.dataset.icon, Number(n.dataset.size) || 16);
   if (LOCAL) LOCAL.addPlannerSwitch(el('planner-local'), act);
   const toggles = [['candidates', 'Candidate motions', 'cand'], ['plan', 'Chosen plan & steering', 'plan'], ['route', 'Route', 'route'],
-    ['ghosts', 'Predicted planner poses', 'input'], ['reference', 'Pose SONIC tracks', 'plan'], ['trail', 'Trail', 'trail']];
+    ['ghosts', 'Planned pose in 1 s', 'plan'], ['input', 'Pose it planned from', 'input'], ['reference', 'Pose the controller follows', 'plan'], ['trail', 'Trail', 'trail']];
   for (const [k, text, sw] of toggles) {
     const l = document.createElement('label');
     l.innerHTML = `<span><i class="sw sw-${sw}"></i>${text}</span><input type="checkbox" role="switch" ${ui[k] ? 'checked' : ''}>`;
@@ -919,8 +986,11 @@ function buildPanel() {
   el('pause').onclick = () => (S.recorded ? el('play').click() : act('pause', { value: !(S.episode && S.episode.paused) }));
   el('reset').onclick = resetScene;
   el('shove').onclick = shove;
-  el('menu').onclick = () => document.body.classList.toggle('side-closed');
-  if (matchMedia('(max-width: 760px)').matches) document.body.classList.add('side-closed');
+  el('menu').onclick = () => showPanel(document.body.classList.contains('side-closed'));
+  showPanel(!small.matches);
+  el('end-replay').onclick = () => { S.onward = S.runs.length - 1; replayRun(); };
+  el('end-goal').onclick = () => { S.onward = S.runs.length - 1; playRecorded(following().file); };
+  el('end-course').onclick = () => { S.onward = S.runs.length - 1; playRecorded(nextCourse().file); };
   el('splash-skip').onclick = () => document.body.classList.add('dismissed');
   const about = el('about');
   el('about-open').onclick = () => about.showModal();
@@ -930,6 +1000,48 @@ function buildPanel() {
 }
 
 // ---------------------------------------------------------------------------------------------------------- recorded mode
+// After a run comes the next goal of its course, then the next course in the order of the panel.
+function nextCourse() {
+  const i = S.scenes.findIndex((s) => s.id === S.recorded.scene), next = S.scenes[(i + 1) % S.scenes.length].id;
+  return S.runs.find((r) => r.scene === next);
+}
+function nextGoal() {
+  const runs = S.runs.filter((r) => r.scene === S.recorded.scene), i = runs.findIndex((r) => r.file === S.episode.episode);
+  return runs[i + 1] || null;
+}
+const following = () => nextGoal() || nextCourse();
+// The page goes on by itself when a run ends, once through all runs. While the visitor is busy it waits, and it goes on
+// PATIENCE seconds after they let go. Busy means: turning the view, reading How it works, choosing in the phone's panel, or
+// standing on the end buttons by keyboard or mouse. A mouse left behind there after a click is not busy, so only a real
+// move counts, for five seconds; "hover" would also stick after a tap.
+const PATIENCE = 1.5;
+let pointed = 0, mouseAt = '';
+addEventListener('pointermove', (e) => {
+  const at = `${e.clientX},${e.clientY}`, moved = at !== mouseAt; // buttons that appear under a still mouse are reported as a move, too
+  mouseAt = at;
+  if (moved && e.pointerType !== 'touch') pointed = S.ended && el('end').contains(e.target) ? 5 : 0;
+});
+const busy = () => turning || pointed > 0 || el('about').open || !!el('end').querySelector(':focus-visible')
+  || (small.matches && !document.body.classList.contains('side-closed'));
+function renderEnd() {
+  const box = el('end'), at = S.recorded && S.events.find((e) => e.type === 'reached'), on = !!at && S.disp >= at.t, run = on ? S.episode.episode : null;
+  if (run !== S.ended) {
+    S.ended = run;
+    pointed = 0;
+    if (!on && box.contains(document.activeElement)) el('play').focus({ preventScroll: true });
+    box.hidden = !on;
+    document.body.classList.toggle('ended', on);
+    if (on) {
+      const goal = nextGoal(), course = nextCourse();
+      el('end-goal').hidden = !goal;
+      el('end-goal').classList.toggle('next', !!goal);
+      el('end-course').classList.toggle('next', !goal);
+      el('end-course').title = `Next course: ${sceneOf(course.scene).name}`;
+    }
+  }
+  const going = S.waiting || (S.view === 'replay' && S.onward > 0 && !calm.matches);
+  if (on) box.style.setProperty('--wait', going ? Math.min((S.disp - at.t) / (S.ticks[S.ticks.length - 1].t - at.t), S.free / PATIENCE) : 0);
+}
 let recordedRequest = 0;
 async function goRecorded(why) {
   recordedRequest++;
@@ -940,6 +1052,7 @@ async function goRecorded(why) {
   if (!S.runs.length) throw new Error('No recorded runs found. Please retry.');
   if (!S.scenes.length) S.scenes = SCENE_FALLBACK.filter((s) => S.runs.some((r) => r.scene === s.id));
   S.recorded = { scene: null, markers: [], why };
+  S.onward = S.runs.length - 1;
   setLoad('load-link', 1, 'recorded runs');
   renderLink();
   renderScenes();
@@ -964,6 +1077,7 @@ async function showRecordedScene(id, autoplay) {
 async function playRecorded(file) {
   const source = S.source, request = ++recordedRequest;
   if (source?.kind !== 'recorded') return false;
+  S.waiting = false; // whatever the visitor has just chosen comes first
   S.pendingScene = S.runs.find((r) => r.file === file)?.scene;
   el('scenes').setAttribute('aria-busy', 'true');
   renderScenes();
@@ -980,7 +1094,8 @@ async function playRecorded(file) {
   }
   // A slower response must never replace a more recent scene or live connection.
   if (request !== recordedRequest || source !== S.source || !S.recorded) return false;
-  if (run.meta.scene !== S.recorded.scene) showRecordedScene(run.meta.scene, false);
+  const course = run.meta.scene !== S.recorded.scene && sceneOf(run.meta.scene);
+  if (course) showRecordedScene(run.meta.scene, false);
   S.episode = { boxes: run.boxes, goal: run.meta.goal, scene: run.meta.scene, episode: file, replan_ticks: 8, speed: 1, paused: false };
   resetRun();
   buildObstacles(run.boxes);
@@ -992,6 +1107,7 @@ async function playRecorded(file) {
   camFollow = null;
   setView('replay');
   hideHint();
+  if (course && document.body.classList.contains('side-closed')) toast(`${course.name}. ${course.blurb}`); // else the panel says it
   return true;
 }
 async function goLive(manual = false) {
@@ -1021,7 +1137,7 @@ const SCENE_FALLBACK = [ // keep in step with scenes.py
   ['lowbar', 'Low bar', ['duck'], 'A beam at 1.12 m across a walled lane. The only way through is under it.'],
   ['corridor', 'Narrow corridor', ['arms in'], '0.80 m, then 0.62 m between walls.'],
   ['gate', 'Shoulder gate', ['side-step'], 'Blocks at arm height with a 0.40 m slot: too narrow for the shoulders, open at the legs.'],
-  ['clutter', 'Clutter', ['weave'], 'Twelve boxes, 0.5–1.3 m tall, at least 0.75 m apart.'], ['course', 'Course', ['weave', 'duck', 'turn'], 'Slalom, then the low bar, then two boxes before the goal.'],
+  ['clutter', 'Clutter', ['weave'], 'Twelve boxes, 0.5–1.3 m tall, at least 0.75 m apart.'], ['course', 'Full course', ['weave', 'duck', 'turn'], 'Slalom, then the low bar, then two boxes before the goal.'],
   ['empty', 'Empty', ['walk'], 'Nothing but floor.'],
 ].map(([id, name, sk, blurb]) => ({ id, name, skills: sk, blurb, goal: [0, 0] }));
 
@@ -1042,7 +1158,7 @@ async function start() {
   document.body.classList.toggle('static-site', CONFIG.recordedOnly);
   if (CONFIG.local) LOCAL = await import('./local.js');
   buildPanel();
-  S.client = await clientIdentity();
+  S.client = CONFIG.recordedOnly ? null : await clientIdentity();
   const modelP = loadRobotModel(CONFIG.model, (got, total) => setLoad('load-model', total ? (0.95 * got) / total : 0.5,
     `${(got / 1e6).toFixed(1)}${total ? ` / ${(total / 1e6).toFixed(1)}` : ''} MB`));
   // Observe both startup promises immediately, including early network failures.

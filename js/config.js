@@ -1,28 +1,12 @@
-// Where the page finds its live server, robot model and recorded runs.
-//   served by playground/server.py itself (local mode): the same origin;
-//   a site built with a <meta name="g1nav-server"> (tools/build_site.py --live): that public server, recorded runs as
-//   the fallback; a static site (the default build): recorded runs only, no server is ever contacted.
-//   ?server=<url>   a live server on this computer (http://127.0.0.1:<port> or http://localhost:<port> only, so a link
-//                   cannot point the page at someone else's server); ?server=off   recorded runs only
+// Where the page finds its robot model and recorded runs, and its live server if it has one.
+//   the public page (no meta tag): recorded runs only, no server is ever contacted, and the content security policy in
+//   index.html allows requests to its own address only;
+//   <meta name="g1nav-local">: served by the live server itself, the same origin;
+//   <meta name="g1nav-server" content="URL">: a public live server, recorded runs as the fallback.
 
-const params = new URLSearchParams(location.search);
 const meta = (name) => { const m = document.querySelector(`meta[name="${name}"]`); return m ? m.content : null; };
-const local = meta('g1nav-local') !== null;
-const publicServer = meta('g1nav-server');
+const local = meta('g1nav-local') !== null, server = local ? '' : meta('g1nav-server');
 
-function chosenServer() {
-  const fallback = local ? '' : publicServer;
-  const s = params.get('server');
-  if (s === null) return fallback;
-  if (s === 'off') return null;
-  try {
-    const u = new URL(s);
-    if (u.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(u.hostname) && u.pathname === '/') return u.origin;
-  } catch { /* not a URL */ }
-  return fallback;
-}
-
-const server = chosenServer();
 export const CONFIG = {
   local,
   recordedOnly: server === null,

@@ -1,4 +1,4 @@
-// Where the robot comes from: a live server (this machine's planner + SONIC, over Server-Sent Events) or recorded runs
+// Where the robot comes from: a live server (this machine's planner and controller, over Server-Sent Events) or recorded runs
 // (static JSON next to the page, used when the live server is offline or full).
 
 const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
