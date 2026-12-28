@@ -6,7 +6,7 @@
 <title>G1 Nav Playground | Linji (Joey) Wang</title>
 <meta name="description" content="A learned whole-body planner walks a simulated Unitree G1 through obstacles. In these runs the robot ducks under a bar, draws its arms in and turns sideways through a gap.">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-Bt9aPLnAa28gb2/YeYvSJVpbiOJ4CvxTfygEW5d7DT4='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
-<meta name="theme-color" content="#0d0f12">
+<meta name="theme-color" content="#fcfbf8">
 <meta name="author" content="Linji (Joey) Wang">
 <link rel="canonical" href="https://linjiw.github.io/g1-nav-playground/">
 <meta property="og:type" content="website">
@@ -18,8 +18,9 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="A simulated Unitree G1 humanoid robot ducks under a bar at 1.12 m, with its planned pose and path drawn ahead of it.">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230d0f12'/%3E%3Cpath d='M8 23c3-9 13-5 16-14' fill='none' stroke='%232dd4bf' stroke-width='3' stroke-linecap='round'/%3E%3Ccircle cx='24' cy='9' r='3.2' fill='%23f59e0b'/%3E%3Ccircle cx='8' cy='23' r='3.2' fill='%23e8ecf2'/%3E%3C/svg%3E">
-<link rel="preload" href="assets/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%23fcfbf8'/%3E%3Cpath d='M8 24c3-9 12-5 15-14' fill='none' stroke='%231e5ba8' stroke-width='3'/%3E%3Ccircle cx='23' cy='9' r='4.4' fill='%23f4d758' stroke='%231a1a2e' stroke-width='1.2'/%3E%3Ccircle cx='8' cy='24' r='3.2' fill='%231a1a2e'/%3E%3C/svg%3E">
+<link rel="preload" href="assets/fonts/fraunces-600.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/roboto-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/app.css">
 <noscript><style>#menu, #about-open, .link, .stats, .side, .dock, .load, #splash-skip { display: none !important; }</style></noscript>
 <script type="importmap">
@@ -30,13 +31,20 @@
 <div id="view" role="group" aria-label="3D replay of the simulated robot"></div>
 
 <header class="brand">
-  <button id="menu" class="btn" title="Show or hide the panel with the courses" aria-expanded="true" aria-controls="side"><span data-icon="sliders-horizontal"></span>Courses</button>
   <div class="who">
-    <h1>G1 Nav <span>Playground</span></h1>
+    <h1>G1 Nav Playground</h1>
     <a class="by" href="https://linjiw.github.io/">by Linji (Joey) Wang</a>
     <p>Pick a goal; watch the robot plan its way there.</p>
   </div>
-  <button id="about-open" class="icon-btn" title="How it works" aria-label="How it works"><span data-icon="info" data-size="18"></span></button>
+  <section class="stats" aria-label="Status">
+    <div class="wide"><label>State</label><b id="state">–</b></div>
+    <div><label>Speed</label><b id="speed">–</b></div>
+    <div><label>Plans</label><b><span id="plans">0</span><i id="busy" class="beat" title="Planning"></i></b></div>
+    <div><label>Sim speed</label><b id="rtf">–</b></div>
+    <div class="live-only public-only"><label>Watching</label><b id="viewers">–</b></div>
+  </section>
+  <button id="menu" class="btn" title="Show or hide the panel with the courses" aria-expanded="true" aria-controls="side"><span data-icon="sliders-horizontal"></span>Courses</button>
+  <button id="about-open" class="btn" title="How it works" aria-label="How it works"><span data-icon="info" data-size="18"></span><span class="lbl">How it works</span></button>
 </header>
 
 <div id="link" class="link">
@@ -44,19 +52,12 @@
   <button id="wheel" class="pill-btn" hidden>Take the wheel</button>
 </div>
 
-<section class="stats card" aria-label="Status">
-  <div class="wide"><label>State</label><b id="state">–</b></div>
-  <div><label>Speed</label><b id="speed">–</b></div>
-  <div><label>Plans</label><b><span id="plans">0</span><i id="busy" class="beat" title="Planning"></i></b></div>
-  <div><label>Sim speed</label><b id="rtf">–</b></div>
-  <div class="live-only public-only"><label>Watching</label><b id="viewers">–</b></div>
-</section>
-
-<aside class="side card" id="side">
+<aside class="side" id="side">
   <section>
-    <h2>Courses</h2>
-    <div id="scenes" class="tiles"></div>
-    <p id="blurb" class="note"></p>
+    <p id="course-no" class="name">Courses</p>
+    <h2 id="course-name"></h2>
+    <p id="blurb"></p>
+    <div id="scenes" class="tiles" role="group" aria-label="Courses"></div>
   </section>
   <section>
     <h2>Show</h2>
@@ -91,7 +92,7 @@
   <details id="help">
     <summary><h2>Controls</h2><span data-icon="chevron-down" data-size="14"></span></summary>
     <ul class="keys">
-      <li><b>Click or tap an amber ring</b> play the run to that goal</li>
+      <li><b>Click or tap a yellow ring</b> play the run to that goal</li>
       <li><b>Drag</b> turn the view · <b>scroll or pinch</b> zoom</li>
       <li><b><kbd>Space</kbd></b> pause · <b><kbd>R</kbd></b> restart</li>
       <li><b><kbd>1</kbd>–<kbd>8</kbd></b> courses</li>
@@ -110,7 +111,7 @@
   <button id="end-course" class="btn">Next course</button>
 </div>
 
-<footer class="dock card">
+<footer class="dock">
   <div class="dock-head"><span id="plan-label">–</span>
     <span class="key"><i class="k-input"></i>plan input<i class="k-plan"></i>chosen plan<i class="k-cand"></i>candidates<i class="k-bad"></i>too close</span></div>
   <div id="planbar" class="planbar idle"><b></b><i class="done"></i><i class="next"></i><i class="at"></i></div>
@@ -123,7 +124,7 @@
   </div>
 </footer>
 
-<div id="splash" class="splash card">
+<div id="splash" class="splash">
   <h2>G1 Nav Playground</h2>
   <p>A learned planner walks a simulated Unitree G1 through obstacles. It proposes whole-body motions for the next second, usually 16 at a time, drops the ones that come too close to an obstacle and picks one that leads along the route to the goal. You pick the goal.</p>
   <noscript><p>The playground needs JavaScript. Four of its runs play as clips on <a href="https://github.com/linjiw">github.com/linjiw</a>.</p></noscript>
@@ -134,15 +135,15 @@
   <button id="splash-skip" class="btn">Look around while it loads</button>
 </div>
 
-<dialog id="about" class="card" aria-labelledby="about-title">
+<dialog id="about" aria-labelledby="about-title">
   <button id="about-close" class="icon-btn bare" aria-label="Close" autofocus><span data-icon="x"></span></button>
   <h2 id="about-title">How it works</h2>
   <p>You only choose where the robot should go. In these runs it ducks under a bar, draws its arms in through a corridor and turns sideways through a gap.</p>
   <p><b>Planner.</b> A learned flow-matching model proposes whole-body motions for the next second, usually 16 at a time, from the robot's recent poses, a map of the obstacles and a nearby goal on the route. The planner drops the ones that come too close to an obstacle, picks one that leads along the route, and usually plans again after 0.16 s of simulated time. In 4 of the 715 plans in these runs no candidate had enough room; the page then says “No safe motion”.</p>
   <p><b>Controller.</b> NVIDIA's whole-body controller SONIC turns the chosen motion into joint targets for the 29 motors. MuJoCo simulates the robot, the floor and the contacts.</p>
-  <p><b>What you see.</b> The solid robot is the simulated one. Teal: the chosen plan, the point it steers toward and the pose it plans to have one second later. White lines: the other candidates; red ones come too close to an obstacle. Dashed: the route. Violet, once switched on: the pose it planned from.</p>
+  <p><b>What you see.</b> The solid robot is the simulated one. Blue: the chosen plan, the point it steers toward and the pose it plans to have one second later. Yellow: the goal. Thin grey lines: the other candidates; red ones come too close to an obstacle. Dashed: the route. The grey figure, once switched on: the pose it planned from.</p>
   <p><b>Recorded runs.</b> The page replays 12 recorded runs step by step, with every plan. These are selected runs that reach the goal. Planning ran slower than real time on a CPU; the replay runs in simulated time.</p>
-  <p class="small">Unitree G1 model © Unitree Robotics (BSD-3-Clause). SONIC © NVIDIA (NVIDIA Open Model License; used for the recordings, not part of this page). Icons: Lucide (ISC). three.js (MIT). Typeface: Inter (SIL Open Font License). It is a simulation; nothing here drives a real robot.</p>
+  <p class="small">Unitree G1 model © Unitree Robotics (BSD-3-Clause). SONIC © NVIDIA (NVIDIA Open Model License; used for the recordings, not part of this page). Icons: Lucide (ISC). three.js (MIT). Typefaces: Fraunces, Roboto and Fira Code (SIL Open Font License). It is a simulation; nothing here drives a real robot.</p>
   <p class="maker">Made by Linji (Joey) Wang, robotics Ph.D. student at George Mason University.
     <span><a href="https://linjiw.github.io/">Website</a> <a href="https://linjiw.github.io/research/">Research</a> <a href="https://linjiw.github.io/cv/">Resume</a> <a href="mailto:joewwang@outlook.com">joewwang@outlook.com</a></span></p>
 </dialog>

@@ -10,14 +10,15 @@ try {
   await page.waitForFunction(() => window.NAV && document.body.classList.contains('ready'), { timeout: 30000 });
   await page.addStyleTag({ content: `
     #menu, #about-open, .link, .stats, .side, .trace, .dock, .toast, .caption, .splash, .end { display: none !important; }
-    .brand { top: 44px; left: 52px; }
-    .who { row-gap: 8px; column-gap: 0; grid-template-columns: auto; }
-    .who h1 { font-size: 58px; line-height: 64px; } .who p { font-size: 27px; line-height: 36px; color: var(--text-2); order: 1; }
+    .brand { inset: 40px auto auto 48px; height: auto; padding: 0; background: none; border: 0; }
+    .who { display: grid; gap: 6px; }
+    .who h1 { font-size: 60px; line-height: 68px; } .who p { display: block; font-size: 27px; line-height: 36px; order: 1; color: var(--ink); }
     .who .by { order: 2; font-size: 27px; line-height: 36px; text-decoration: none; }` });
   await page.evaluate(async () => {
-    const { S, camera, controls } = NAV, frame = () => new Promise(requestAnimationFrame);
+    const { S, camera, controls, floor } = NAV, frame = () => new Promise(requestAnimationFrame);
     await NAV.playRecorded('lowbar-0.json');
     S.view = 'review'; S.disp = 3.4;
+    floor.name.visible = false; // the title says it
     for (let i = 0; i < 5; i++) await frame();
     camera.position.sub(controls.target).multiplyScalar(0.74).add(controls.target); // closer
     camera.setViewOffset(innerWidth, innerHeight, -150, -95, innerWidth, innerHeight); // the robot right of and below the title

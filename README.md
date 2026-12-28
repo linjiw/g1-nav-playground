@@ -3,7 +3,7 @@
 A learned whole-body planner walks a simulated Unitree G1 through obstacles. In these runs the robot ducks under a bar, draws
 its arms in and turns sideways through a gap.
 
-**[Open the playground](https://linjiw.github.io/g1-nav-playground/)**: pick one of eight courses, or click an amber ring, and
+**[Open the playground](https://linjiw.github.io/g1-nav-playground/)**: pick one of eight courses, or click a yellow ring, and
 watch the run in 3D with every plan. The 12 runs are selected runs that reach the goal. They were recorded in simulation, and
 the page replays them step by step.
 
@@ -17,7 +17,8 @@ server but its own.
 
 - Unitree G1 model © Unitree Robotics (BSD-3-Clause, `licenses/unitree-BSD-3-Clause.txt`; meshes simplified).
 - The whole-body controller in the recordings is SONIC, © NVIDIA (NVIDIA Open Model License). It is not part of this page.
-- three.js (MIT, `vendor/three/LICENSE`), icons from Lucide (ISC), typeface Inter (SIL Open Font License, `licenses/Inter-OFL.txt`).
+- three.js (MIT, `vendor/three/LICENSE`), icons from Lucide (ISC), typefaces
+  Fraunces, Roboto and Fira Code (SIL Open Font License, `licenses/*-OFL.txt`).
 
 It is a simulation; nothing here drives a real robot.
 

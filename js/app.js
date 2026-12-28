@@ -8,13 +8,13 @@ import { CONFIG } from './config.js';
 import { icon } from './icons.js';
 import { lerpQpos } from './kin.js';
 import { loadRobotModel, Robot, solidMaterials, ghostMaterial } from './robot.js';
+import { INK, ORDER, Floor, flat, thin, ribbon, studio } from './look.js';
 import { clientIdentity, probe, LiveSource, RecordedSource } from './source.js';
 
 const DT = 0.02, NQ = 36;
 const el = (id) => document.getElementById(id);
 // Everything put into innerHTML goes through esc(): strings come from the server or from recorded files.
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const HUE = { input: 0xa78bfa, plan: 0x2dd4bf, goal: 0xf59e0b, bad: 0xf87171, cand: 0xe5e7eb, trail: 0xe5e7eb, route: 0xe5e7eb };
 const MAX_TICKS_KEPT = 30000; // 10 min
 const coarse = matchMedia('(pointer: coarse)').matches;
 const small = matchMedia('(max-width: 760px), (max-height: 430px)'); // a phone, upright or on its side: the panel is closed until it is needed
@@ -22,7 +22,7 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 // ---------------------------------------------------------------------------------------------------------- 3D
 let renderer;
-try { renderer = new THREE.WebGLRenderer({ antialias: !coarse, powerPreference: 'high-performance' }); } catch (e) {
+try { renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' }); } catch (e) {
   document.body.classList.add('no-3d');
   el('load-error').innerHTML = 'This browser cannot draw the 3D view. Four of the runs play as clips on <a href="https://github.com/linjiw">github.com/linjiw</a>.';
   throw e; // nothing below works without it
@@ -30,16 +30,16 @@ try { renderer = new THREE.WebGLRenderer({ antialias: !coarse, powerPreference: 
 renderer.setPixelRatio(Math.min(devicePixelRatio, coarse ? 1.5 : 1.75));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.shadowMap.autoUpdate = false;
-renderer.toneMapping = THREE.AgXToneMapping;
-renderer.toneMappingExposure = 1.15;
+renderer.toneMapping = THREE.NeutralToneMapping;
 el('view').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-const SKY = new THREE.Color(0x0d0f12);
-scene.background = SKY;
-scene.fog = new THREE.FogExp2(SKY, 0.045);
+renderer.setClearColor(INK.desk);
+let light = studio(renderer);
+scene.environment = light.texture;
+scene.environmentIntensity = 0.62;
 const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.05, 150);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
@@ -55,56 +55,40 @@ let turning = false, ownView = false; // the visitor turns or zooms the view rig
 controls.addEventListener('start', () => { turning = true; ownView ||= !!camFollow; }); // before the first run there is no view to keep
 controls.addEventListener('end', () => { turning = false; });
 renderer.domElement.addEventListener('webglcontextrestored', () => {
+  light.dispose();
+  light = studio(renderer);
+  scene.environment = light.texture;
+  for (const s of solids) s.mesh.material.envMap = light.texture;
   needsRender = renderer.shadowMap.needsUpdate = true;
 });
 
-scene.add(new THREE.HemisphereLight(0xdfe7f2, 0x202428, 1.1));
-const key = new THREE.DirectionalLight(0xfff4e8, 2.2);
+const key = new THREE.DirectionalLight('#fffaf0', 2.3);
 key.castShadow = true;
 key.shadow.mapSize.setScalar(coarse ? 1024 : 2048);
 Object.assign(key.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 0.5, far: 30 });
-key.shadow.bias = -0.0003;
-key.shadow.normalBias = 0.03;
+Object.assign(key.shadow, { bias: -0.0005, normalBias: 0.022, radius: 3.2 });
 scene.add(key, key.target);
-const fill = new THREE.DirectionalLight(0x9fb4d6, 0.7);
-fill.position.set(-8, 4, 6);
-scene.add(fill);
 
 // The simulation is z-up; this group maps it into three's y-up world.
 const zup = new THREE.Group();
 zup.rotation.x = -Math.PI / 2;
 scene.add(zup);
 
-const ground = (() => {
-  // 0.5 m minor and 1 m major lines, drawn once into a tiling texture (one tile = 2 m)
-  const n = 512, c = Object.assign(document.createElement('canvas'), { width: n, height: n }), g = c.getContext('2d');
-  g.fillStyle = '#16191d'; g.fillRect(0, 0, n, n);
-  const line = (p, w, a) => { g.fillStyle = `rgba(230,236,245,${a})`; g.fillRect(p - w / 2, 0, w, n); g.fillRect(0, p - w / 2, n, w); };
-  for (let i = 0; i < 4; i++) line((i * n) / 4, 1.5, 0.05);
-  for (let i = 0; i < 2; i++) line((i * n) / 2, 2.5, 0.1);
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(50, 50);
-  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-  tex.colorSpace = THREE.SRGBColorSpace;
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(100, 100), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95 }));
-  m.receiveShadow = true;
-  zup.add(m);
-  return m;
-})();
+const floor = new Floor(renderer.capabilities.getMaxAnisotropy()), ground = floor.ground;
+zup.add(floor.group);
 
 function tag(text) {
-  // a small rounded label that always faces the camera
-  const c = Object.assign(document.createElement('canvas'), { width: 256, height: 72 }), g = c.getContext('2d');
-  g.font = '600 34px Inter, system-ui, sans-serif';
-  const w = Math.min(248, g.measureText(text).width + 36);
-  g.fillStyle = 'rgba(13,15,18,0.86)';
-  g.beginPath(); g.roundRect(128 - w / 2, 8, w, 56, 28); g.fill();
-  g.fillStyle = '#e8ecf2'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 128, 37);
+  // a small paper label that always faces the camera
+  const c = Object.assign(document.createElement('canvas'), { width: 256, height: 96 }), g = c.getContext('2d');
+  g.font = '600 46px Fraunces, Georgia, serif';
+  const w = Math.min(248, g.measureText(text).width + 40);
+  g.fillStyle = INK.paper; g.fillRect(128 - w / 2, 10, w, 76);
+  g.strokeStyle = INK.ink; g.lineWidth = 3; g.strokeRect(128 - w / 2 + 1.5, 11.5, w - 3, 73);
+  g.fillStyle = INK.ink; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 128, 51);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
-  s.scale.set(0.72, 0.2, 1);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false }));
+  s.scale.set(0.64, 0.24, 1);
   return s;
 }
 
@@ -123,39 +107,35 @@ let hero, inputGhost, endGhost, refGhost;
 let LOCAL = null; // ./local.js when this machine's server serves the page (raw rule names, plan times, refine switch)
 
 // ---------------------------------------------------------------------------------------------------------- overlays
-const lineMat = (color, opacity) => new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
-const fan = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.6, depthWrite: false }));
-const path = new THREE.Line(new THREE.BufferGeometry(), lineMat(HUE.plan, 1));
-const route = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: HUE.route, dashSize: 0.14, gapSize: 0.1, transparent: true, opacity: 0.4 }));
+const inkEdge = (opacity) => new THREE.LineBasicMaterial({ color: INK.ink, transparent: true, opacity, depthWrite: false, toneMapped: false });
+const fan = new THREE.LineSegments(new THREE.BufferGeometry(), thin(0xffffff, 1, { vertexColors: true }));
+const path = new THREE.Mesh(new THREE.BufferGeometry(), flat(INK.plan));
+const route = new THREE.Mesh(new THREE.BufferGeometry(), flat(INK.ink, 0.5));
 const trail = (() => {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3 * 2048), 3));
   g.setDrawRange(0, 0);
-  return new THREE.Line(g, lineMat(HUE.trail, 0.22));
+  return new THREE.Line(g, thin(INK.ink, 0.4));
 })();
-const goalRing = new THREE.Mesh(new THREE.RingGeometry(0.2, 0.3, 48), new THREE.MeshBasicMaterial({ color: HUE.goal, transparent: true, opacity: 0.95, depthWrite: false }));
-const goalZone = new THREE.Mesh(new THREE.RingGeometry(0.385, 0.4, 72), new THREE.MeshBasicMaterial({ color: HUE.goal, transparent: true, opacity: 0.35, depthWrite: false }));
-const nextReplan = new THREE.Mesh(new THREE.CircleGeometry(0.055, 24), new THREE.MeshBasicMaterial({ color: HUE.plan, depthWrite: false }));
+const goalDisc = new THREE.Mesh(new THREE.CircleGeometry(0.3, 64), flat(INK.goal));
+const goalZone = new THREE.Mesh(new THREE.RingGeometry(0.388, 0.4, 96), flat(INK.ink, 0.55)); // arrival counts from here
+const nextReplan = new THREE.Mesh(new THREE.CircleGeometry(0.055, 32), flat(INK.plan));
 const steer = (() => {
   const s = new THREE.Shape();
   s.moveTo(0.22, 0); s.lineTo(-0.08, 0.11); s.lineTo(-0.02, 0); s.lineTo(-0.08, -0.11); s.closePath();
-  return new THREE.Mesh(new THREE.ShapeGeometry(s), new THREE.MeshBasicMaterial({ color: HUE.plan, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false }));
+  return new THREE.Mesh(new THREE.ShapeGeometry(s), flat(INK.plan));
 })();
 const markers = new THREE.Group(); // recorded mode: the goals that have a recorded run
-for (const o of [fan, path, route, trail, goalRing, goalZone, nextReplan, steer]) { o.visible = false; o.renderOrder = 2; zup.add(o); }
+for (const [o, order] of [[goalDisc, ORDER.goal], [goalZone, ORDER.goal], [trail, ORDER.marks], [route, ORDER.marks], [fan, ORDER.marks + 1], [path, ORDER.path], [nextReplan, ORDER.path], [steer, ORDER.path]]) {
+  o.visible = false; o.renderOrder = order; zup.add(o);
+}
 zup.add(markers);
 
-function setPolyline(line, xy, z, dashed = false) {
-  const a = new Float32Array((xy.length / 2) * 3);
-  for (let i = 0, j = 0; i + 1 < xy.length; i += 2, j += 3) { a[j] = xy[i]; a[j + 1] = xy[i + 1]; a[j + 2] = z; }
-  updateAttribute(line.geometry, 'position', a);
-  line.geometry.setDrawRange(0, a.length / 3);
-  line.geometry.computeBoundingSphere();
-  if (dashed) {
-    const distances = new Float32Array(xy.length / 2);
-    for (let i = 1; i < distances.length; i++) distances[i] = distances[i - 1] + Math.hypot(xy[2 * i] - xy[2 * i - 2], xy[2 * i + 1] - xy[2 * i - 1]);
-    updateAttribute(line.geometry, 'lineDistance', distances, 1);
-  }
+function setBand(mesh, xy, half, dash, gap) {
+  const a = ribbon(xy, half, dash, gap);
+  updateAttribute(mesh.geometry, 'position', a);
+  mesh.geometry.setDrawRange(0, a.length / 3);
+  mesh.geometry.computeBoundingSphere();
 }
 function updateAttribute(geometry, name, values, itemSize = 3) {
   let attribute = geometry.getAttribute(name);
@@ -173,16 +153,16 @@ function updateAttribute(geometry, name, values, itemSize = 3) {
 const planFrame = (p, f) => p.qpos.slice(f * NQ, f * NQ + NQ);
 
 function drawPlan(p) {
-  const pos = [], col = [], white = new THREE.Color(HUE.cand), red = new THREE.Color(HUE.bad);
+  const pos = [], col = [], paper = new THREE.Color(INK.paper), grey = new THREE.Color(INK.small).lerp(paper, 0.35), red = new THREE.Color(INK.bad);
   for (const pool of p.pools || []) {
     const F = pool.frames;
     for (let k = 0; k < pool.n; k++) {
       if (pool.start + k === p.choice) continue;
-      const bad = pool.clear[k] < p.margin_m, c = bad ? red : white, a = bad ? 0.75 : 0.32;
+      const bad = pool.clear[k] < p.margin_m, c = bad ? red : grey;
       for (let j = 0; j + 1 < F; j++) {
         const o = (k * F + j) * 2;
         pos.push(pool.xy[o], pool.xy[o + 1], 0.01, pool.xy[o + 2], pool.xy[o + 3], 0.01);
-        col.push(c.r * a, c.g * a, c.b * a, c.r * a, c.g * a, c.b * a);
+        col.push(c.r, c.g, c.b, c.r, c.g, c.b);
       }
     }
   }
@@ -192,8 +172,8 @@ function drawPlan(p) {
   fan.geometry.computeBoundingSphere();
   const xy = [];
   for (let f = 0; f < p.frames; f++) xy.push(p.qpos[f * NQ], p.qpos[f * NQ + 1]);
-  setPolyline(path, xy, 0.014);
-  setPolyline(route, p.route, 0.008, true);
+  setBand(path, xy, 0.018);
+  setBand(route, p.route, 0.011, 0.14, 0.1);
   steer.position.set(p.local_goal[0], p.local_goal[1], 0.016);
   steer.rotation.z = p.local_goal[2];
   const k = Math.min(p.frames - 1, p.next_due);
@@ -225,17 +205,18 @@ function buildObstacles(boxes, editing = false) {
   solids = boxes.map((b, i) => {
     const h = b.z_top - b.z_bottom, over = b.z_bottom > 0.05;
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(2 * b.half_xy[0], 2 * b.half_xy[1], h),
-      new THREE.MeshStandardMaterial({ color: over ? 0x6b5a4c : 0x3f454d, roughness: 0.7, metalness: 0.05, transparent: true }));
+      new THREE.MeshStandardMaterial({ color: over ? INK.ink : INK.side, roughness: over ? 0.6 : 1, metalness: 0, transparent: true, envMap: light.texture, envMapIntensity: over ? 0.62 : 1.5 }));
     mesh.position.set(b.center_xy[0], b.center_xy[1], b.z_bottom + h / 2);
     mesh.rotation.z = b.yaw;
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.userData.index = i;
-    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry), lineMat(0xffffff, editing ? 0.4 : 0.1));
+    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry), inkEdge(editing ? 0.9 : 0.6));
     mesh.add(edges);
     obstacles.add(mesh);
     if (over) {
       const t = tag(`${b.z_bottom.toFixed(2)} m`);
-      t.position.set(b.center_xy[0], b.center_xy[1], b.z_top + 0.22);
+      const aside = b.z_bottom > 1 ? 0.66 * b.half_xy[1] * (camera.aspect > 0.8 ? 1 : -1) : 0; // over a bar the robot walks under, the label stands at its end
+      t.position.set(b.center_xy[0] - aside * Math.sin(b.yaw), b.center_xy[1] + aside * Math.cos(b.yaw), b.z_top + 0.22);
       obstacles.add(t);
     }
     return { mesh, edges, box: b, glow: 0 };
@@ -255,7 +236,7 @@ function seeThrough(q) {
   }
   occlusionDirty = false;
   for (const s of solids) {
-    const m = s.mesh.material, want = hit.has(s.mesh.userData.index) ? 0.2 : 1;
+    const m = s.mesh.material, want = hit.has(s.mesh.userData.index) ? (s.box.z_bottom > 0.05 ? 0.42 : 0.2) : 1; // what hangs is what the run is about, so it stays easier to see
     const previous = m.opacity;
     m.opacity = Math.abs(want - m.opacity) < 0.001 ? want : m.opacity + (want - m.opacity) * 0.2;
     if (m.opacity !== previous) needsRender = true;
@@ -273,7 +254,7 @@ function glowContacts(q, force, dt) {
     const previous = s.glow;
     s.glow = Math.max(0, s.glow - dt);
     if (previous !== s.glow) needsRender = true;
-    s.mesh.material.emissive.setHex(HUE.bad);
+    s.mesh.material.emissive.set(INK.bad);
     s.mesh.material.emissiveIntensity = s.glow;
   }
 }
@@ -321,7 +302,7 @@ const on = {
     const newRun = fresh || !S.episode || e.episode !== S.episode.episode;
     S.episode = e;
     needsRender = true;
-    if (newRun) { resetRun(); if (!S.edit) buildObstacles(e.boxes); }
+    if (newRun) { resetRun(); if (!S.edit) { buildObstacles(e.boxes); floor.fit(e.boxes, e.goal ? [e.goal] : []); floor.print(sceneOf(e.scene)?.name || 'Your layout', '', camera.aspect <= 0.8); } }
     renderScenes();
     renderControls();
   },
@@ -513,7 +494,7 @@ function hud(dt, f, p) {
     bar.style.setProperty('--at', `${Math.min(1, off / (n - 1)) * 100}%`);
     bar.style.setProperty('--next', `${Math.min(1, p.next_due / (n - 1)) * 100}%`);
     bar.classList.remove('idle');
-    el('plan-label').textContent = mode === 'hold' ? `${state} · ${p.n} plans` : `plan ${p.n} · ${(n * DT).toFixed(1)} s ahead · ${p.candidates} candidates · ${ruleText(p.rule)}`;
+    el('plan-label').textContent = mode === 'hold' ? `${state} · ${p.n} plans` : `plan ${p.n} · ${S.recorded ? '' : `${(n * DT).toFixed(1)} s ahead · `}${p.candidates} candidates · ${ruleText(p.rule)}`;
   } else {
     bar.classList.add('idle');
     el('plan-label').textContent = mode === 'fallen' ? 'fallen' : 'no plan · standing';
@@ -554,12 +535,11 @@ function viewpoint(own) {
   if (own) return own.applyAxisAngle(UP, runWay - before);
   return wide ? new THREE.Vector3(-3.4, 3.1, 4.6) : new THREE.Vector3(-6.4 * Math.cos(runWay), 4.4, 6.4 * Math.sin(runWay));
 }
-// On a small screen the header and the time bar leave a strip in between, on a tablet the panel leaves the right side:
-// put the robot in the middle of what is free.
+// The bar, the panel and the time bar stand around the picture: put the robot in the middle of what is free.
 function centre() {
-  const w = innerWidth, h = innerHeight, phone = small.matches;
-  const top = phone ? document.querySelector('.brand').getBoundingClientRect().bottom : 0, low = phone ? document.querySelector('.dock').getBoundingClientRect().top - 50 : h;
-  const left = !phone && w < 1100 && !document.body.classList.contains('side-closed') ? 286 : 0;
+  const w = innerWidth, h = innerHeight, phone = small.matches, top = document.querySelector('.brand').getBoundingClientRect().bottom;
+  const low = document.querySelector('.dock').getBoundingClientRect().top + (phone ? -50 : 50), // a phone has its message at the bottom, a desk its log at the top
+    left = !phone && !document.body.classList.contains('side-closed') ? el('side').offsetWidth : 0;
   camera.setViewOffset(w, h, -left / 2, Math.round((h - top - low) / 2), w, h);
   needsRender = true;
 }
@@ -618,10 +598,9 @@ function frame(dt) {
   refGhost.visible = ui.reference && !!p && a.mode !== 'idle' && a.mode !== 'fallen';
   if (refGhost.visible) refGhost.pose(planFrame(p, Math.min(p.frames - 1, Math.max(0, a.tick - p.tick))));
   const goal = S.episode && S.episode.goal;
-  goalRing.visible = goalZone.visible = !!goal && (a.mode !== 'idle' || S.view === 'live');
-  if (goal) { goalRing.position.set(goal[0], goal[1], 0.015); goalZone.position.copy(goalRing.position); }
+  goalDisc.visible = goalZone.visible = !!goal && (a.mode !== 'idle' || S.view === 'live');
+  if (goal) { goalDisc.position.set(goal[0], goal[1], 0); goalZone.position.copy(goalDisc.position); }
   markers.visible = !!S.recorded;
-  if (poseChanged) for (const m of markers.children) m.rotation.z -= dt * 0.8;
   if (ui.trail && i !== S.trailAt) {
     S.trailAt = i;
     const buf = trail.geometry.attributes.position.array, n = Math.min(2048, Math.floor(i / 2) + 1), from = i - 2 * (n - 1);
@@ -649,6 +628,7 @@ renderer.setAnimationLoop((now) => {
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   centre(); // updates the projection as well
+  floor.turn(camera.aspect <= 0.8);
   renderer.setSize(innerWidth, innerHeight);
 });
 
@@ -682,7 +662,7 @@ async function act(op, extra = {}) {
 function renderLink(down = false) {
   const pill = el('link'), btn = el('wheel');
   let text, cls = 'live', showBtn = false, btnText = '';
-  if (S.recorded && CONFIG.recordedOnly) { text = coarse ? 'Recorded run. Tap Courses to choose another.' : 'Recorded runs. Pick a course or click an amber ring.'; cls = 'rec'; }
+  if (S.recorded && CONFIG.recordedOnly) { text = coarse ? 'Recorded run. Tap Courses to choose another.' : 'Recorded runs. Pick a course or click a yellow ring.'; cls = 'rec'; }
   else if (S.recorded) { text = 'Recorded runs · the live demo is offline'; cls = 'rec'; showBtn = true; btnText = 'Try live'; }
   else if (down) { text = 'Reconnecting to the live server…'; cls = 'down'; }
   else if (!publicLive()) text = 'Live · running on this machine';
@@ -786,7 +766,7 @@ function obstacleAt(e) {
 let press = null, dragBox = null;
 renderer.domElement.addEventListener('pointerdown', (e) => {
   if (e.button !== 0 || !e.isPrimary) { press = null; return; }
-  press = { x: e.clientX, y: e.clientY, t: performance.now() };
+  press = { x: e.clientX, y: e.clientY, t: e.timeStamp }; // the time of the touch itself, also when the page is busy drawing
   if (S.edit) {
     const k = obstacleAt(e), p = onFloor(e);
     pick(k);
@@ -813,7 +793,7 @@ renderer.domElement.addEventListener('pointermove', (e) => {
 renderer.domElement.addEventListener('pointerup', (e) => {
   if (dragBox) { dragBox = null; controls.enabled = true; buildObstacles(S.edit.boxes, true); pick(S.edit.sel); press = null; return; }
   if (!press) return;
-  const tap = Math.hypot(e.clientX - press.x, e.clientY - press.y) < 8 && performance.now() - press.t < 450;
+  const tap = Math.hypot(e.clientX - press.x, e.clientY - press.y) < 8 && e.timeStamp - press.t < 450;
   press = null;
   if (!tap || S.edit || closeSheet()) return;
   const p = onFloor(e);
@@ -823,8 +803,8 @@ async function clickFloor(x, y) {
   if (S.recorded) {
     const near = S.recorded.markers.map((m) => ({ m, d: Math.hypot(m.goal[0] - x, m.goal[1] - y) })).sort((a, b) => a.d - b.d)[0];
     if (near && near.d < 1.2) { S.onward = S.runs.length - 1; return playRecorded(near.m.file); }
-    return toast(CONFIG.recordedOnly ? 'Each amber ring is the goal of a recorded run. Pick one to play it.'
-      : 'The live demo is offline, so only the marked goals have runs. Pick an amber ring.');
+    return toast(CONFIG.recordedOnly ? 'Each yellow ring is the goal of a recorded run. Pick one to play it.'
+      : 'The live demo is offline, so only the marked goals have runs. Pick a yellow ring.');
   }
   if (S.status && S.status.mode === 'fallen') return toast('The robot fell. Reset to try again.', true);
   if (S.view !== 'live') setView('live');
@@ -860,7 +840,7 @@ function pick(k) {
   if (!S.edit) return;
   needsRender = true;
   S.edit.sel = k;
-  solids.forEach((s, i) => { s.edges.material.color.setHex(i === k ? HUE.plan : 0xffffff); s.edges.material.opacity = i === k ? 1 : 0.4; });
+  solids.forEach((s, i) => { s.edges.material.color.set(i === k ? INK.plan : INK.ink); s.edges.material.opacity = i === k ? 1 : 0.4; });
 }
 function startEdit() {
   if (S.edit || !S.episode || !live()) return;
@@ -938,6 +918,8 @@ function renderScenes() {
   for (const b of box.children) b.classList.toggle('on', b.dataset.scene === cur);
   for (const b of box.children) b.classList.toggle('loading', b.dataset.scene === S.pendingScene);
   const s = sceneOf(cur);
+  el('course-no').textContent = s ? `Course ${S.scenes.indexOf(s) + 1} of ${S.scenes.length}` : '';
+  el('course-name').textContent = s ? s.name : cur === 'custom' ? 'Your layout' : '';
   el('blurb').textContent = s ? s.blurb : cur === 'custom' ? 'Your own layout.' : '';
 }
 function showPanel(open) {
@@ -967,7 +949,7 @@ function segmented(id, options, current, pickValue) {
 function renderControls() {
   const e = S.episode;
   if (!e) return;
-  segmented('speedcap', [[1, '1×'], [0.5, '½×'], [0.25, '¼×']], e.speed, (v) => act('speed', { value: v }));
+  segmented('speedcap', [[1, '1×'], [0.5, '0.5×'], [0.25, '0.25×']], e.speed, (v) => act('speed', { value: v }));
   if (LOCAL) LOCAL.syncPlannerSwitch(e);
   el('pause').querySelector('.lbl').textContent = e.paused ? 'Resume' : 'Pause';
   el('pause').querySelector('[data-icon]').innerHTML = icon(e.paused ? 'play' : 'pause');
@@ -1068,9 +1050,12 @@ async function showRecordedScene(id, autoplay) {
   S.recorded.markers = runs.map((r) => ({ goal: r.goal, file: r.file }));
   disposeGroup(markers);
   for (const r of runs) {
-    const m = new THREE.Mesh(new THREE.RingGeometry(0.24, 0.32, 40, 1, 0, Math.PI * 1.6), new THREE.MeshBasicMaterial({ color: HUE.goal, transparent: true, opacity: 0.7, depthWrite: false }));
-    m.position.set(r.goal[0], r.goal[1], 0.012);
-    markers.add(m);
+    for (const [r0, r1, color, up] of [[0.17, 0.31, INK.ink, 0], [0.18, 0.3, INK.goal, 1]]) { // yellow with a thin line of ink around it
+      const m = new THREE.Mesh(new THREE.RingGeometry(r0, r1, 64), flat(color));
+      m.position.set(r.goal[0], r.goal[1], 0);
+      m.renderOrder = ORDER.print + up;
+      markers.add(m);
+    }
   }
   renderScenes();
 }
@@ -1099,6 +1084,9 @@ async function playRecorded(file) {
   S.episode = { boxes: run.boxes, goal: run.meta.goal, scene: run.meta.scene, episode: file, replan_ticks: 8, speed: 1, paused: false };
   resetRun();
   buildObstacles(run.boxes);
+  const at = (type) => run.events.find((e) => e.type === type).t;
+  floor.fit(run.boxes, [...S.recorded.markers.map((m) => m.goal), ...run.frames.map((f) => f.q)]);
+  floor.print(sceneOf(run.meta.scene)?.name || run.meta.scene, `${run.plans.length} plans, goal in ${(at('reached') - at('goal')).toFixed(1)} s`, camera.aspect <= 0.8);
   S.ticks = run.frames;
   S.plans = run.plans;
   S.events = run.events;
@@ -1158,6 +1146,8 @@ async function start() {
   document.body.classList.toggle('static-site', CONFIG.recordedOnly);
   if (CONFIG.local) LOCAL = await import('./local.js');
   buildPanel();
+  await Promise.race([Promise.all(['600 40px Fraunces', '400 16px Roboto', '500 16px Roboto', '400 13px "Fira Code"'].map((f) => document.fonts.load(f))), new Promise((ok) => setTimeout(ok, 1500))]); // the type on the floor is drawn once
+  centre();
   S.client = CONFIG.recordedOnly ? null : await clientIdentity();
   const modelP = loadRobotModel(CONFIG.model, (got, total) => setLoad('load-model', total ? (0.95 * got) / total : 0.5,
     `${(got / 1e6).toFixed(1)}${total ? ` / ${(total / 1e6).toFixed(1)}` : ''} MB`));
@@ -1165,17 +1155,17 @@ async function start() {
   const linkP = goLive().then(() => null, (error) => error);
   const model = await modelP;
   hero = new Robot(model, { material: solidMaterials() });
-  inputGhost = new Robot(model, { lod: 'lite', material: ghostMaterial(HUE.input, 0.18), shadows: false });
-  endGhost = new Robot(model, { lod: 'lite', material: ghostMaterial(HUE.plan, 0.26), shadows: false });
-  refGhost = new Robot(model, { lod: 'lite', material: ghostMaterial(HUE.plan, 0.12), shadows: false });
-  for (const g of [inputGhost, endGhost, refGhost]) { g.visible = false; g.root.renderOrder = 3; zup.add(g.root); }
+  inputGhost = new Robot(model, { lod: 'lite', material: ghostMaterial(INK.body, 0.3, 10), shadows: false });
+  refGhost = new Robot(model, { lod: 'lite', material: ghostMaterial(INK.plan, 0.22, 12), shadows: false });
+  endGhost = new Robot(model, { lod: 'lite', material: ghostMaterial(INK.plan, 0.36, 14), shadows: false });
+  for (const g of [inputGhost, endGhost, refGhost]) { g.visible = false; zup.add(g.root); }
   zup.add(hero.root);
   setLoad('load-model', 1, `ready · ${(model.bytes / 1e6).toFixed(1)} MB`);
   document.body.classList.add('model-ready');
   const linkError = await linkP;
   if (linkError) throw linkError;
   ready();
-  window.NAV = { S, ui, camera, controls, act, cmd: (op, x) => S.source.cmd(op, x), playRecorded, goLive, goRecorded,
+  window.NAV = { S, ui, camera, controls, floor, act, cmd: (op, x) => S.source.cmd(op, x), playRecorded, goLive, goRecorded,
     stats: () => ({ ...renderer.info.memory, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles,
       renderedFrames: renderer.info.render.frame, cachedRuns: S.source.cache?.size || 0 }) };
 }
