@@ -303,8 +303,9 @@ try {
   await phone.evaluate(() => { NAV.S.replaySpeed = 1; }); await phone.tap('#end-replay');
   // After a tap on Next course, and after the panel has been open at the end of a run, the page goes on as well.
   const phoneRuns = (not) => phone.waitForFunction((not) => NAV.S.episode.scene !== not && NAV.S.view === 'replay', { timeout: 15000 }, not).then(() => phone.evaluate(() => NAV.S.episode.scene));
-  const phoneGoal = () => phone.evaluate(() => { const { S } = NAV; S.view = 'replay'; S.disp = S.events.find((e) => e.type === 'reached').t; });
-  await phoneGoal(); await phone.waitForSelector('#end:not([hidden])'); await phone.tap('#end-course'); assert.equal(await phoneRuns('open'), 'slalom');
+  // `hold` keeps the page from going on by itself: on a busy computer the tap can take longer than that.
+  const phoneGoal = (hold = 0) => phone.evaluate((hold) => { const { S } = NAV; S.view = 'replay'; S.disp = S.events.find((e) => e.type === 'reached').t; S.free = -hold; }, hold);
+  await phoneGoal(60); await phone.waitForSelector('#end:not([hidden])'); await phone.tap('#end-course'); assert.equal(await phoneRuns('open'), 'slalom');
   await phoneGoal(); assert.equal(await phoneRuns('slalom'), 'lowbar');
   // The panel is opened first: on a busy computer a tap can take longer than the page waits at the end of a run.
   await phone.tap('#menu'); await phone.waitForFunction(() => !document.body.classList.contains('side-closed')); await phoneGoal(); await phone.waitForFunction(() => NAV.S.waiting); await pause(1700); assert.equal(await phone.evaluate(() => NAV.S.episode.scene), 'lowbar');
@@ -314,7 +315,7 @@ try {
   await phone.screenshot({ path: 'test-results/phone.png' });
   // On its side: the panel stays closed, the messages stand in the header and leave title, buttons and robot free.
   await phone.setViewport({ width: 844, height: 390, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
-  await phone.goto(site); await phone.waitForFunction(() => window.NAV); await pause(1500);
+  await phone.goto(site); await phone.waitForFunction(() => window.NAV && getComputedStyle(document.querySelector('.splash')).visibility === 'hidden'); await pause(600);
   assert.ok(await phone.evaluate(() => document.body.classList.contains('side-closed')));
   const side = await robot(); assert.ok(side.free && side.y > 60 && side.y < 270, JSON.stringify(side));
   for (const id of ['toast', 'caption', 'link']) assert.deepEqual(await phone.evaluate((id) => {
@@ -355,6 +356,24 @@ try {
   await bare.waitForFunction(() => window.NAV && document.body.classList.contains('ready'), { timeout: 30000 });
   await bare.close();
   check('the page starts without its fonts and loads without stray controls or shadows');
+
+  // The words during a run say what the robot does: the bar is ahead until the last metre, and without a safe motion the
+  // robot goes on. They fit the picture, and the line in the log is whole.
+  const words = await browser.newPage(); words.on('pageerror', (e) => errors.push(e.message));
+  for (const [width, height] of [[1440, 900], [768, 1024], [360, 640]]) {
+    await words.setViewport({ width, height }); await words.goto(site); await words.waitForFunction(() => window.NAV);
+    for (const [file, t, text, state] of [['lowbar-0', 0.9, 'Low bar ahead', 'Walking to the goal'], ['lowbar-0', 3.5, 'Ducking under the 1.12 m bar', 'Walking · duck'], ['corridor-0', 2.9, 'Tight passage · arms in', 'Walking · arms in'], ['gate-0', 5, 'Turning sideways for a 0.40 m gap', 'Walking · side-step'], ['corridor-0', 6.35, 'No candidate has enough room · the robot keeps moving and plans again'], ['gate-0', 10.9, 'No candidate has enough room · the robot keeps moving and plans again']]) {
+      await words.evaluate(async (file, t) => { await NAV.playRecorded(`${file}.json`); NAV.S.view = 'review'; NAV.S.disp = t; }, file, t);
+      await words.waitForFunction((text) => { const c = document.getElementById('caption'); return c.textContent === text && c.classList.contains('on'); }, { timeout: 20000 }, text);
+      const said = await words.evaluate(() => { const side = document.getElementById('side').getBoundingClientRect(), c = document.getElementById('caption').getBoundingClientRect(), b = document.querySelector('#trace .bad'), log = b && b.checkVisibility() ? [...b.children].every((e) => e.scrollWidth <= e.clientWidth + 1 || getComputedStyle(e).display === 'inline') : true;
+        return { fits: c.right <= innerWidth && c.left >= (innerWidth > 760 && !document.body.classList.contains('side-closed') ? side.right : 0), log, label: document.getElementById('plan-label').textContent, line: b ? b.textContent : '', state: document.getElementById('state').textContent }; });
+      assert.ok(said.fits && said.log, `${width} ${file}: ${JSON.stringify(said)}`);
+      if (state) assert.equal(said.state, state);
+      if (/^No/.test(text)) { assert.match(said.label, /No safe motion$/); assert.match(said.line, /^No safe motion( · |$)(?!hold)/); }
+    }
+  }
+  await words.close();
+  check('the words during a run fit the recording and the screen');
 
   // A phone that is turned shows the standard view of its new shape, with the name of the course along the picture.
   const turned = await browser.newPage(); turned.on('pageerror', (e) => errors.push(e.message));

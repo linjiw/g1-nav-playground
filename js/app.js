@@ -379,7 +379,7 @@ function latestAt(list, t) {
 // ---------------------------------------------------------------------------------------------------------- HUD
 const RULE = {
   nearest_safe: 'Nearest safe', nearest_safe_checked: 'Nearest safe', resampled: 'Resampled', resampled_checked: 'Resampled',
-  stop: 'No safe motion · hold', stop_checked: 'No safe motion · hold', most_clearance: 'Most clearance', most_clearance_checked: 'Most clearance',
+  stop: 'No safe motion', stop_checked: 'No safe motion', most_clearance: 'Most clearance', most_clearance_checked: 'Most clearance',
   committed: 'Committed', committed_checked: 'Committed', continue: 'Continue', duck_release: 'Duck release', duck_release_checked: 'Duck release', stand: 'Stand',
 };
 function ruleText(r) {
@@ -388,7 +388,11 @@ function ruleText(r) {
   const k = LOCAL && LOCAL.ruleKey(r);
   return k ? RULE[k] : r.replace(/_/g, ' ');
 }
-const holding = (r) => /stop|clearance/.test(r);
+const unsafe = (p) => /stop|clearance/.test(p.rule); // no candidate keeps the margin
+// The planner then also proposes to stand still, and takes the candidate with the most room or, after a second check, another
+// one. In the recorded runs that is always one that walks on.
+const holding = (p) => unsafe(p) && (p.pools || []).reduce((kind, q) => (q.start <= p.choice ? q.kind : kind), '') === 'stop';
+const planText = (p) => ruleText(p.rule) + (holding(p) ? ' · hold' : '');
 function skills(p) {
   const s = [];
   if (p.duck) s.push('duck');
@@ -397,22 +401,32 @@ function skills(p) {
   else if (p.flags && p.flags.tight) s.push('arms in');
   return s;
 }
+// The planner aims low from 2.5 m before a bar, but the robot stays down only in about the last metre. The words wait for that.
+function nearestBar(p, boxes) {
+  const [x, y] = p.anchor_q;
+  return boxes.filter((b) => b.z_bottom > 0.05).map((b) => { // d: from the robot to the edge of the bar, seen from above
+    const c = Math.cos(b.yaw), s = Math.sin(b.yaw), u = x - b.center_xy[0], v = y - b.center_xy[1];
+    return { b, d: Math.hypot(Math.max(0, Math.abs(c * u + s * v) - b.half_xy[0]), Math.max(0, Math.abs(c * v - s * u) - b.half_xy[1])) };
+  }).sort((a, c) => a.d - c.d)[0];
+}
+const barAhead = (p, boxes = (S.episode && S.episode.boxes) || []) => { const over = p.duck && nearestBar(p, boxes); return !!over && over.d > 0.95; };
 function caption(p, t) {
   // one plain sentence for what the planner is doing right now
   if (!p) return '';
   const boxes = (S.episode && S.episode.boxes) || [];
-  if (holding(p.rule)) return 'No safe motion yet · holding while it looks for a way through';
+  if (holding(p)) return 'No safe motion yet · holding while it looks for a way through';
+  if (unsafe(p)) return 'No candidate has enough room · the robot keeps moving and plans again';
   if (p.flags && (p.flags.side || p.flags.gate_side)) {
     const g = p.flags.gate_gap_m;
-    return g && g < 1 ? `Turning sideways through a ${g.toFixed(2)} m gap` : 'Turning sideways through the gap';
+    return g && g < 1 ? `Turning sideways for a ${g.toFixed(2)} m gap` : 'Turning sideways for the gap'; // most of it comes before the gap
   }
   if (p.duck) {
-    const q = p.anchor_q, over = boxes.filter((b) => b.z_bottom > 0.05)
-      .map((b) => ({ b, d: Math.hypot(b.center_xy[0] - q[0], b.center_xy[1] - q[1]) })).sort((a, c) => a.d - c.d)[0];
+    const over = nearestBar(p, boxes);
+    if (barAhead(p, boxes)) return 'Low bar ahead';
     return over ? `Ducking under the ${over.b.z_bottom.toFixed(2)} m bar` : 'Ducking under an overhead';
   }
   if (p.flags && p.flags.narrow) return 'Narrow passage · arms tucked, tighter margins';
-  if (p.flags && p.flags.tight) return 'Tight passage · arms in front';
+  if (p.flags && p.flags.tight) return 'Tight passage · arms in';
   return '';
 }
 const trace = [];
@@ -422,7 +436,7 @@ function logLine(iconName, title, detail, bad = false) {
   el('trace').innerHTML = trace.map((l) => `<li class="${l.bad ? 'bad' : ''}">${icon(l.iconName, 14)}<b>${esc(l.title)}</b><span>${esc(l.detail)}</span></li>`).join('');
 }
 function planIcon(p) {
-  if (holding(p.rule)) return 'triangle-alert';
+  if (unsafe(p)) return 'triangle-alert';
   const s = skills(p);
   if (s.includes('side-step')) return 'move-horizontal';
   if (s.includes('duck')) return 'arrow-down-to-line';
@@ -432,7 +446,7 @@ function planIcon(p) {
 function logPlan(p) {
   const s = skills(p), clear = p.chosen_clearance_m == null ? '' : ` · ${p.chosen_clearance_m.toFixed(2)} m clear`;
   const secs = LOCAL ? LOCAL.planSeconds(p) : '';
-  logLine(planIcon(p), ruleText(p.rule) + (s.length ? ` · ${s.join(' · ')}` : ''), `${p.safe}/${p.candidates} safe${clear}${secs}`, holding(p.rule));
+  logLine(planIcon(p), planText(p) + (s.length ? ` · ${s.join(' · ')}` : ''), `${p.safe}/${p.candidates} safe${clear}${secs}`, unsafe(p));
 }
 function logEvent(e, notify = true) {
   if (e.type === 'goal') logLine('flag', 'New goal', `${e.xy[0].toFixed(1)}, ${e.xy[1].toFixed(1)} m`);
@@ -464,7 +478,7 @@ function toast(text, bad = false) {
   t.classList.toggle('bad', bad);
   t.classList.add('on');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('on'), 3200);
+  toastTimer = setTimeout(() => t.classList.remove('on'), Math.max(3200, 55 * text.length)); // time to read it
 }
 
 const MODE = { idle: 'Standing · waiting for a goal', navigate: 'Walking to the goal', settle: 'Stopping at the goal', hold: 'Standing', fallen: 'Fallen' };
@@ -476,7 +490,8 @@ function hud(dt, f, p) {
   const mode = f ? f.mode : 'idle';
   let state = MODE[mode] || mode;
   if (mode === 'hold' && S.events.some((e) => e.type === 'reached' && e.t <= S.disp + 1e-9)) state = 'Reached the goal';
-  if (mode === 'navigate' && p && p.tick > 0 && skills(p).length) state = `Walking · ${skills(p).join(' · ')}`;
+  const doing = p ? skills(p).filter((s) => s !== 'duck' || !barAhead(p)) : [];
+  if (mode === 'navigate' && p && p.tick > 0 && doing.length) state = `Walking · ${doing.join(' · ')}`;
   if (S.status && S.status.paused && S.view === 'live') state = `Paused · ${state}`;
   el('state').textContent = state;
   el('speed').textContent = f ? `${f.speed.toFixed(2)} m/s` : '–';
@@ -497,7 +512,7 @@ function hud(dt, f, p) {
     bar.style.setProperty('--at', `${Math.min(1, off / (n - 1)) * 100}%`);
     bar.style.setProperty('--next', `${Math.min(1, p.next_due / (n - 1)) * 100}%`);
     bar.classList.remove('idle');
-    el('plan-label').textContent = mode === 'hold' ? `${state} · ${p.n} plans` : `plan ${p.n} · ${S.recorded ? '' : `${(n * DT).toFixed(1)} s ahead · `}${p.candidates} candidates · ${ruleText(p.rule)}`;
+    el('plan-label').textContent = mode === 'hold' ? `${state} · ${p.n} plans` : `plan ${p.n} · ${S.recorded ? '' : `${(n * DT).toFixed(1)} s ahead · `}${p.candidates} candidates · ${planText(p)}`;
   } else {
     bar.classList.add('idle');
     el('plan-label').textContent = mode === 'fallen' ? 'fallen' : 'no plan · standing';
@@ -1157,13 +1172,13 @@ async function goLive(manual = false) {
   renderLink();
 }
 const FEATURED = ['lowbar', 'gate', 'course', 'corridor', 'slalom', 'open', 'clutter', 'empty']; // the first recorded run shown
-// scene names for the recorded mode when the live server never answered (mirrors playground/scenes.py)
-const SCENE_FALLBACK = [ // keep in step with scenes.py
-  ['open', 'Open floor', ['walk', 'turn'], 'A few boxes on an open floor.'], ['slalom', 'Slalom', ['weave', 'turn'], 'Walls that leave a 0.87 m opening on alternating sides.'],
+// The courses as the recorded runs show them. A live server sends its own list, which describes the courses only.
+const SCENE_FALLBACK = [
+  ['open', 'Open floor', ['walk', 'turn'], 'A few boxes on an open floor.'], ['slalom', 'Slalom', ['walk', 'turn'], 'Walls with 0.87 m openings on alternating sides. The robot walks around them in this run.'],
   ['lowbar', 'Low bar', ['duck'], 'A beam at 1.12 m across a walled lane. The only way through is under it.'],
   ['corridor', 'Narrow corridor', ['arms in'], '0.80 m, then 0.62 m between walls.'],
   ['gate', 'Shoulder gate', ['side-step'], 'Blocks at arm height with a 0.40 m slot: too narrow for the shoulders, open at the legs.'],
-  ['clutter', 'Clutter', ['weave'], 'Twelve boxes, 0.5–1.3 m tall, at least 0.75 m apart.'], ['course', 'Full course', ['weave', 'duck', 'turn'], 'Slalom, then the low bar, then two boxes before the goal.'],
+  ['clutter', 'Clutter', ['weave'], 'Twelve boxes, 0.5–1.3 m tall, at least 0.7 m apart. One run goes between them, the other around them.'], ['course', 'Full course', ['weave', 'duck', 'turn'], 'Slalom, then the low bar, then two boxes before the goal.'],
   ['empty', 'Empty', ['walk'], 'Nothing but floor.'],
 ].map(([id, name, sk, blurb]) => ({ id, name, skills: sk, blurb, goal: [0, 0] }));
 
