@@ -378,15 +378,15 @@ function latestAt(list, t) {
 
 // ---------------------------------------------------------------------------------------------------------- HUD
 const RULE = {
-  nearest_safe: 'Nearest safe', nearest_safe_checked: 'Nearest safe', resampled: 'Resampled', resampled_checked: 'Resampled',
-  stop: 'No safe motion', stop_checked: 'No safe motion', most_clearance: 'Most clearance', most_clearance_checked: 'Most clearance',
-  committed: 'Committed', committed_checked: 'Committed', continue: 'Continue', duck_release: 'Duck release', duck_release_checked: 'Duck release', stand: 'Stand',
+  nearest_safe: 'Nearest safe', resampled: 'Resampled', stop: 'No safe motion', stop_checked: 'No safe motion', most_clearance: 'Most clearance',
+  committed: 'Committed', continue: 'Continue', duck_release: 'Duck release', stand: 'Stand',
 };
 function ruleText(r) {
   // the public server and recorded runs use the vocabulary above; the local server sends the planner's own names
-  if (RULE[r]) return RULE[r];
-  const k = LOCAL && LOCAL.ruleKey(r);
-  return k ? RULE[k] : r.replace(/_/g, ' ');
+  const k = RULE[r] || /_checked$/.test(r) ? r : LOCAL && LOCAL.ruleKey(r);
+  if (!k) return r.replace(/_/g, ' ');
+  // _checked: the rule had named one candidate, and the check of how the robot would carry it out led to another one
+  return RULE[k] || (/_checked$/.test(k) ? 'Second check' : k.replace(/_/g, ' '));
 }
 const unsafe = (p) => /stop|clearance/.test(p.rule); // no candidate keeps the margin
 // The planner then also proposes to stand still, and takes the candidate with the most room or, after a second check, another

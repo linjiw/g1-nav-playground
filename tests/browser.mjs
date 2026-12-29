@@ -362,16 +362,20 @@ try {
   const words = await browser.newPage(); words.on('pageerror', (e) => errors.push(e.message));
   for (const [width, height] of [[1440, 900], [768, 1024], [360, 640]]) {
     await words.setViewport({ width, height }); await words.goto(site); await words.waitForFunction(() => window.NAV);
-    for (const [file, t, text, state] of [['lowbar-0', 0.9, 'Low bar ahead', 'Walking to the goal'], ['lowbar-0', 3.5, 'Ducking under the 1.12 m bar', 'Walking · duck'], ['corridor-0', 2.9, 'Tight passage · arms in', 'Walking · arms in'], ['gate-0', 5, 'Turning sideways for a 0.40 m gap', 'Walking · side-step'], ['corridor-0', 6.35, 'No candidate has enough room · the robot keeps moving and plans again'], ['gate-0', 10.9, 'No candidate has enough room · the robot keeps moving and plans again']]) {
+    for (const [file, t, text, state, rule] of [['lowbar-0', 0.9, 'Low bar ahead', 'Walking to the goal', 'Nearest safe'], ['lowbar-0', 3.5, 'Ducking under the 1.12 m bar', 'Walking · duck', 'Second check'], ['corridor-0', 2.9, 'Tight passage · arms in', 'Walking · arms in', 'Nearest safe'], ['gate-0', 4.1, 'Turning sideways for a 0.40 m gap', 'Walking · side-step', 'Second check'], ['gate-0', 5.1, 'Turning sideways for a 0.40 m gap', 'Walking · side-step', 'Second check'], ['corridor-0', 6.35, 'No candidate has enough room · the robot keeps moving and plans again'], ['gate-0', 10.9, 'No candidate has enough room · the robot keeps moving and plans again']]) {
       await words.evaluate(async (file, t) => { await NAV.playRecorded(`${file}.json`); NAV.S.view = 'review'; NAV.S.disp = t; }, file, t);
       await words.waitForFunction((text) => { const c = document.getElementById('caption'); return c.textContent === text && c.classList.contains('on'); }, { timeout: 20000 }, text);
       const said = await words.evaluate(() => { const side = document.getElementById('side').getBoundingClientRect(), c = document.getElementById('caption').getBoundingClientRect(), b = document.querySelector('#trace .bad'), log = b && b.checkVisibility() ? [...b.children].every((e) => e.scrollWidth <= e.clientWidth + 1 || getComputedStyle(e).display === 'inline') : true;
-        return { fits: c.right <= innerWidth && c.left >= (innerWidth > 760 && !document.body.classList.contains('side-closed') ? side.right : 0), log, label: document.getElementById('plan-label').textContent, line: b ? b.textContent : '', state: document.getElementById('state').textContent }; });
+        return { fits: c.right <= innerWidth && c.left >= (innerWidth > 760 && !document.body.classList.contains('side-closed') ? side.right : 0), log, label: document.getElementById('plan-label').textContent, line: b ? b.textContent : '', state: document.getElementById('state').textContent, newest: document.querySelector('#trace b').textContent }; });
       assert.ok(said.fits && said.log, `${width} ${file}: ${JSON.stringify(said)}`);
       if (state) assert.equal(said.state, state);
+      if (rule) assert.ok(said.label.endsWith(` · ${rule}`) && said.newest.startsWith(rule), JSON.stringify(said));
       if (/^No/.test(text)) { assert.match(said.label, /No safe motion$/); assert.match(said.line, /^No safe motion( · |$)(?!hold)/); }
     }
   }
+  // The longest plan label of all runs is whole on the narrowest phone.
+  await words.setViewport({ width: 320, height: 640 });
+  assert.ok(await words.evaluate(() => { const e = document.getElementById('plan-label'); e.textContent = 'plan 103 · 80 candidates · No safe motion'; return e.scrollWidth <= e.clientWidth; }), 'the plan label is cut');
   await words.close();
   check('the words during a run fit the recording and the screen');
 

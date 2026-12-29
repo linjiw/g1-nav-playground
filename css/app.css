@@ -195,7 +195,7 @@ body:not(.model-ready) #splash-skip { visibility: hidden; }
 body.ready .splash, body.dismissed .splash { opacity: 0; visibility: hidden; }
 body.no-3d :is(#menu, #about-open, .link, .stats, .side, .dock, .load, #splash-skip) { display: none; }
 body.no-3d .splash .err { color: var(--ink); }
-dialog#about { width: min(41rem, calc(100% - 2rem)); max-height: calc(100% - 3rem); overscroll-behavior: contain; }
+dialog#about { width: min(43.5rem, calc(100% - 2rem)); max-height: calc(100% - 3rem); overscroll-behavior: contain; }
 dialog#about::backdrop { background: rgb(26 26 46 / 0.45); }
 dialog#about p { margin-top: 0.75rem; text-wrap: pretty; }
 dialog#about .small { font-size: 0.8125rem; line-height: 1.1875rem; }
@@ -244,7 +244,7 @@ dialog#about .maker { margin-top: 1rem; padding-top: 0.75rem; border-top: 1px so
   .maker a { padding: 0.75rem 0; }
 }
 @media (max-width: 760px) { :root { --strip: calc(6.75rem + var(--below)); } #run-time { min-width: 5.75rem; } .runrow { gap: 0.625rem; } }
-@media (max-width: 370px) { .who h1 { font-size: 1.0625rem; } #menu { padding: 0 0.625rem; } .link { font-size: 0.8125rem; } }
+@media (max-width: 370px) { .who h1 { font-size: 1.0625rem; } #menu { padding: 0 0.625rem; } .link { font-size: 0.8125rem; } #plan-label { font-size: 0.6875rem; } }
 /* a phone on its side: messages in the bar, the robot between bar and strip */
 @media (max-height: 430px) {
   :root { --bar: calc(3.25rem + var(--above)); --strip: calc(3.5rem + var(--below)); }

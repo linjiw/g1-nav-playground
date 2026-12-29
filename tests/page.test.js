@@ -48,6 +48,19 @@ test('the counts in the text are the counts of the recordings', () => {
   assert.ok(html.includes(`In ${none.length} of the ${plans.length} plans in these runs no candidate had enough room`));
   for (const p of none) assert.match(p.rule, /^stop/); // shown as "No safe motion"
   assert.ok(plans.every((p) => p.safe === 0 || !/^stop/.test(p.rule)));
+  // Where the second check changed the choice, the page says so, unless no candidate had enough room. Everywhere else
+  // "Nearest safe" is what it says: of the candidates that keep the margin, the one nearest to the goal on the route after
+  // half a second.
+  const second = plans.filter((p) => /_checked$/.test(p.rule)), noRoom = second.filter((p) => p.safe === 0);
+  assert.ok(html.includes(`In ${second.length} of the ${plans.length} plans in these runs this changed the choice; the page then says “Second check”, or “No safe motion” in ${noRoom.length} of them.`));
+  assert.ok(html.includes('picks the one that gets nearest to that goal (“Nearest safe”)'));
+  const behind = (p) => { // how much farther than the nearest safe candidate, in metres; the paths are rounded to 1 mm
+    const all = p.pools.flatMap(({ xy, n, frames, clear }) => Array.from({ length: n }, (_, i) => ({ safe: clear[i] >= p.margin_m - 5e-4, d: Math.hypot(xy[2 * (i * frames + 12)] - p.local_goal[0], xy[2 * (i * frames + 12) + 1] - p.local_goal[1]) })));
+    return all[p.choice].d - Math.min(...all.filter((c) => c.safe).map((c) => c.d));
+  };
+  const nearest = plans.filter((p) => p.rule === 'nearest_safe'), replaced = plans.filter((p) => p.rule === 'nearest_safe_checked');
+  assert.ok(nearest.length > 600 && nearest.every((p) => behind(p) < 0.003));
+  assert.ok(replaced.length > 0 && replaced.every((p) => behind(p) > 0));
   // the robot goes on in all of them: the plan taken is one that walks, and the robot moves until the next plan
   for (const r of runs) for (const p of r.plans.filter((p) => p.safe === 0)) {
     assert.equal(p.pools.filter((q) => q.start <= p.choice).at(-1).kind, 'go');
